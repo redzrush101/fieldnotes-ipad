@@ -1,8 +1,10 @@
 import SwiftUI
+import UIKit
 
 /// The full note editor: title, rich text, checklist, attachments, tags, ink,
-/// sharing, pinning, folder moves, and deletion. Every edit is written
-/// straight through the notebook store, which persists it.
+/// sharing, pinning, folder moves, scanning, markup, locking, and deletion.
+/// Every edit is written straight through the notebook store, which persists
+/// it.
 struct NoteDetailView: View {
     @Environment(NotebookStore.self) private var notebook
     let noteID: UUID
@@ -11,15 +13,25 @@ struct NoteDetailView: View {
     @State private var showsChecklist = false
     @State private var showsTags = false
     @State private var showsAttachments = false
-    @State private var showsShareSheet = false
-    @State private var showsNewFolderAlert = false
+    @State private var activeSheet: EditorSheet?
+    @State private var activeAlert: EditorAlert?
+    @State private var showsScanner = false
     @State private var newFolderName = ""
     @State private var confirmsDeletion = false
     @State private var attachmentRequest: AttachmentInsertionRequest?
+    @State private var lockController: NoteLockController
+    @State private var lockRegistry: LockedNoteRegistry
     @FocusState private var titleFocused: Bool
 
     init(noteID: UUID) {
         self.noteID = noteID
+        // Seed the observable registry before the first body evaluation so a
+        // locked note never flashes its contents.
+        let lockController = NoteLockController()
+        let lockRegistry = LockedNoteRegistry()
+        lockRegistry.refresh(noteID, isLocked: lockController.isLocked(noteID))
+        _lockController = State(initialValue: lockController)
+        _lockRegistry = State(initialValue: lockRegistry)
     }
 
     private var note: Note? {
@@ -31,6 +43,8 @@ struct NoteDetailView: View {
             if let note {
                 if note.deletedAt != nil {
                     deletedState
+                } else if !lockRegistry.canShowContent(noteID) {
+                    lockedState
                 } else {
                     editor(for: note)
                 }
@@ -43,21 +57,64 @@ struct NoteDetailView: View {
             }
         }
         .toolbar { toolbarContent }
-        .sheet(isPresented: $showsShareSheet) {
-            NoteShareSheet(noteID: noteID)
-        }
-        .alert("New folder", isPresented: $showsNewFolderAlert) {
-            TextField("Folder name", text: $newFolderName)
-            Button("Create") {
-                let name = newFolderName
-                newFolderName = ""
-                if let folderID = notebook.createFolder(named: name) {
-                    notebook.moveNote(noteID, to: folderID)
-                }
+        .sheet(item: $activeSheet) { sheet in
+            switch sheet {
+            case .share:
+                NoteShareSheet(noteID: noteID)
+            case .lock(let mode):
+                LockNoteView(
+                    noteID: noteID,
+                    mode: mode,
+                    controller: lockController,
+                    registry: lockRegistry
+                )
+            case .markup(let attachment):
+                MarkupView(noteID: noteID, attachment: attachment)
             }
-            Button("Cancel", role: .cancel) { newFolderName = "" }
-        } message: {
-            Text("The folder is created and this note is moved into it.")
+        }
+        .fullScreenCover(isPresented: $showsScanner) {
+            DocumentScannerView(
+                onCompletion: { pages in
+                    showsScanner = false
+                    saveScannedPages(pages)
+                },
+                onCancel: { showsScanner = false },
+                onFailure: { error in
+                    showsScanner = false
+                    activeAlert = .scanFailed(error.localizedDescription)
+                }
+            )
+            .ignoresSafeArea()
+        }
+        .alert(
+            alertTitle,
+            isPresented: Binding(
+                get: { activeAlert != nil },
+                set: { if !$0 { activeAlert = nil } }
+            ),
+            presenting: activeAlert
+        ) { alert in
+            switch alert {
+            case .newFolder:
+                TextField("Folder name", text: $newFolderName)
+                Button("Create") {
+                    let name = newFolderName
+                    newFolderName = ""
+                    if let folderID = notebook.createFolder(named: name) {
+                        notebook.moveNote(noteID, to: folderID)
+                    }
+                }
+                Button("Cancel", role: .cancel) { newFolderName = "" }
+            case .scanFailed:
+                Button("OK", role: .cancel) {}
+            }
+        } message: { alert in
+            switch alert {
+            case .newFolder:
+                Text("The folder is created and this note is moved into it.")
+            case .scanFailed(let message):
+                Text(message)
+            }
         }
         .confirmationDialog(
             "Delete this note?",
@@ -68,6 +125,19 @@ struct NoteDetailView: View {
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("The note moves to the trash and can be restored later.")
+        }
+        .onAppear { syncLockState() }
+        .onChange(of: noteID) { _, _ in syncLockState() }
+    }
+
+    private var alertTitle: String {
+        switch activeAlert {
+        case .newFolder:
+            return "New folder"
+        case .scanFailed:
+            return "Scan failed"
+        case nil:
+            return ""
         }
     }
 
@@ -88,25 +158,35 @@ struct NoteDetailView: View {
         ToolbarItemGroup(placement: .topBarTrailing) {
             if let note {
                 if note.deletedAt == nil {
-                    Button {
-                        notebook.setPinned(!note.isPinned, for: noteID)
-                    } label: {
-                        Label(
-                            note.isPinned ? "Unpin note" : "Pin note",
-                            systemImage: note.isPinned ? "pin.fill" : "pin"
-                        )
-                    }
+                    if lockRegistry.canShowContent(noteID) {
+                        Button {
+                            notebook.setPinned(!note.isPinned, for: noteID)
+                        } label: {
+                            Label(
+                                note.isPinned ? "Unpin note" : "Pin note",
+                                systemImage: note.isPinned ? "pin.fill" : "pin"
+                            )
+                        }
 
-                    Button {
-                        showsShareSheet = true
-                    } label: {
-                        Label("Share note", systemImage: "square.and.arrow.up")
+                        Button {
+                            activeSheet = .share
+                        } label: {
+                            Label("Share note", systemImage: "square.and.arrow.up")
+                        }
                     }
 
                     Menu {
-                        noteMenu(for: note)
+                        lockMenuItems
                     } label: {
-                        Label("Note options", systemImage: "ellipsis.circle")
+                        Label("Lock options", systemImage: lockSymbol)
+                    }
+
+                    if lockRegistry.canShowContent(noteID) {
+                        Menu {
+                            noteMenu(for: note)
+                        } label: {
+                            Label("Note options", systemImage: "ellipsis.circle")
+                        }
                     }
                 } else {
                     Button {
@@ -143,7 +223,7 @@ struct NoteDetailView: View {
                 }
             }
             Button("New folder…", systemImage: "folder.badge.plus") {
-                showsNewFolderAlert = true
+                activeAlert = .newFolder
             }
         } label: {
             Label("Move to folder", systemImage: "folder")
@@ -152,6 +232,21 @@ struct NoteDetailView: View {
         Button("Tags", systemImage: "tag") { showsTags.toggle() }
         Button("Checklist", systemImage: "checklist") { toggleChecklist() }
         Button("Attachment", systemImage: "paperclip") { showsAttachments.toggle() }
+        Button("Scan Document", systemImage: "doc.viewfinder") {
+            showsScanner = true
+        }
+        .disabled(!DocumentScannerView.isSupported)
+        if !markupAttachments.isEmpty {
+            Menu {
+                ForEach(markupAttachments) { attachment in
+                    Button(attachment.filename) {
+                        activeSheet = .markup(attachment)
+                    }
+                }
+            } label: {
+                Label("Markup attachment", systemImage: "pencil.tip.crop.circle")
+            }
+        }
         Divider()
         Button("Delete note", systemImage: "trash", role: .destructive) {
             confirmsDeletion = true
@@ -288,6 +383,80 @@ struct NoteDetailView: View {
         .accessibilityLabel("Tags")
     }
 
+    // MARK: - Locking, scanning, and markup
+
+    private var lockSymbol: String {
+        if lockRegistry.isLocked(noteID) {
+            return lockRegistry.isUnlocked(noteID) ? "lock.open" : "lock.fill"
+        }
+        return "lock"
+    }
+
+    @ViewBuilder
+    private var lockMenuItems: some View {
+        if lockRegistry.isLocked(noteID) {
+            if lockRegistry.isUnlocked(noteID) {
+                Button("Lock Now", systemImage: "lock.fill") {
+                    lockRegistry.lockNow(noteID)
+                }
+            } else {
+                Button("Unlock Note", systemImage: "lock.open") {
+                    presentLockSheet(.unlock)
+                }
+            }
+            Button("Change Passcode", systemImage: "key") {
+                presentLockSheet(.changePasscode)
+            }
+            Button("Remove Lock", systemImage: "lock.slash", role: .destructive) {
+                presentLockSheet(.removePasscode)
+            }
+        } else {
+            Button("Lock Note", systemImage: "lock") {
+                presentLockSheet(.setPasscode)
+            }
+        }
+    }
+
+    private func presentLockSheet(_ mode: LockNoteView.Mode) {
+        activeSheet = .lock(mode)
+    }
+
+    private func syncLockState() {
+        lockRegistry.refresh(noteID, isLocked: lockController.isLocked(noteID))
+    }
+
+    private var markupAttachments: [NoteAttachment] {
+        notebook.note(id: noteID)?.attachments.filter { MarkupView.supports($0) } ?? []
+    }
+
+    @MainActor
+    private func saveScannedPages(_ pages: [UIImage]) {
+        guard !pages.isEmpty else { return }
+        for (index, page) in pages.enumerated() {
+            guard let data = page.jpegData(compressionQuality: 0.85) else { continue }
+            notebook.addAttachment(
+                data: data,
+                filename: "Scan-\(index + 1)-\(UUID().uuidString.prefix(6)).jpg",
+                typeIdentifier: "public.jpeg",
+                to: noteID
+            )
+        }
+        showsAttachments = true
+    }
+
+    private var lockedState: some View {
+        ContentUnavailableView {
+            Label("Locked Note", systemImage: "lock.fill")
+        } description: {
+            Text("This note is locked. Unlock it to view or edit its contents.")
+        } actions: {
+            Button("Unlock") { presentLockSheet(.unlock) }
+                .buttonStyle(.borderedProminent)
+        }
+        .navigationTitle("Locked Note")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
     private var deletedState: some View {
         ContentUnavailableView {
             Label("Note deleted", systemImage: "trash")
@@ -327,5 +496,38 @@ struct NoteSectionCard<Content: View>: View {
             Color(uiColor: .secondarySystemGroupedBackground),
             in: RoundedRectangle(cornerRadius: 16, style: .continuous)
         )
+    }
+}
+
+// MARK: - Presentation state
+
+private enum EditorSheet: Identifiable {
+    case share
+    case lock(LockNoteView.Mode)
+    case markup(NoteAttachment)
+
+    var id: String {
+        switch self {
+        case .share:
+            return "share"
+        case .lock(let mode):
+            return "lock-\(mode)"
+        case .markup(let attachment):
+            return "markup-\(attachment.id.uuidString)"
+        }
+    }
+}
+
+private enum EditorAlert: Identifiable {
+    case newFolder
+    case scanFailed(String)
+
+    var id: String {
+        switch self {
+        case .newFolder:
+            return "new-folder"
+        case .scanFailed(let message):
+            return "scan-failed-\(message)"
+        }
     }
 }

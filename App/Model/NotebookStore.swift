@@ -103,15 +103,29 @@ final class NotebookStore {
 
     // MARK: - Folders
 
+    /// Creates a top-level folder. Kept for callers that predate subfolders.
     @discardableResult
     func createFolder(named name: String) -> UUID? {
+        createFolder(named: name, in: nil)
+    }
+
+    /// Creates a folder inside `parentID`, or at the top level when it is nil.
+    /// Names only need to be unique among siblings, so "Ideas" can exist both
+    /// at the top level and inside "Work".
+    @discardableResult
+    func createFolder(named name: String, in parentID: UUID?) -> UUID? {
         let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedName.isEmpty else { return nil }
-        guard !folders.contains(where: { $0.name.isSameFolderName(as: trimmedName) }) else {
+        if let parentID, !folders.contains(where: { $0.id == parentID }) {
+            return nil
+        }
+        guard !folders.contains(where: { folder in
+            folder.parentID == parentID && folder.name.isSameFolderName(as: trimmedName)
+        }) else {
             return nil
         }
 
-        let folder = NoteFolder(name: trimmedName)
+        let folder = NoteFolder(name: trimmedName, parentID: parentID)
         folders.append(folder)
         persist()
         return folder.id
@@ -121,8 +135,11 @@ final class NotebookStore {
         let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedName.isEmpty else { return }
         guard let index = folders.firstIndex(where: { $0.id == id }) else { return }
+        let parentID = folders[index].parentID
         guard !folders.enumerated().contains(where: { offset, folder in
-            offset != index && folder.name.isSameFolderName(as: trimmedName)
+            offset != index
+                && folder.parentID == parentID
+                && folder.name.isSameFolderName(as: trimmedName)
         }) else { return }
         guard folders[index].name != trimmedName else { return }
 
@@ -130,16 +147,80 @@ final class NotebookStore {
         persist()
     }
 
-    /// Removes a folder and returns any notes it contained to the default
-    /// (unfiled) area rather than deleting them.
+    /// Reparents a folder. Moving a folder into itself or one of its own
+    /// descendants is ignored, as is a move that would duplicate a sibling
+    /// name. Passing `nil` moves the folder back to the top level.
+    func moveFolder(_ id: UUID, to parentID: UUID?) {
+        guard let index = folders.firstIndex(where: { $0.id == id }) else { return }
+        if let parentID {
+            guard folders.contains(where: { $0.id == parentID }) else { return }
+            guard !folderSubtreeIDs(rootedAt: id).contains(parentID) else { return }
+        }
+        guard folders[index].parentID != parentID else { return }
+        guard !folders.contains(where: { folder in
+            folder.id != id
+                && folder.parentID == parentID
+                && folder.name.isSameFolderName(as: folders[index].name)
+        }) else { return }
+
+        folders[index].parentID = parentID
+        persist()
+    }
+
+    /// Removes a folder and every folder beneath it. Notes in the removed
+    /// subtree move to the deleted folder's parent (the top level when it had
+    /// none), so deleting a folder never deletes or orphans notes.
     func deleteFolder(_ id: UUID) {
         guard let index = folders.firstIndex(where: { $0.id == id }) else { return }
-        folders.remove(at: index)
+        let subtree = folderSubtreeIDs(rootedAt: id)
+        // In a corrupt file a folder's parent can point back into its own
+        // subtree; fall back to the top level rather than leaving notes in a
+        // folder that is about to disappear.
+        let destination = folders[index].parentID.flatMap { subtree.contains($0) ? nil : $0 }
 
-        for noteIndex in notes.indices where notes[noteIndex].folderID == id {
-            notes[noteIndex].folderID = nil
+        folders.removeAll { subtree.contains($0.id) }
+        for noteIndex in notes.indices {
+            if let folderID = notes[noteIndex].folderID, subtree.contains(folderID) {
+                notes[noteIndex].folderID = destination
+            }
         }
         persist()
+    }
+
+    /// Direct children of a folder, or the top-level folders when `parentID`
+    /// is nil, ordered by name.
+    func childFolders(of parentID: UUID?) -> [NoteFolder] {
+        folders
+            .filter { $0.parentID == parentID }
+            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    }
+
+    /// The full path of a folder, for example "Work/Ideas". Returns an empty
+    /// string for an identifier that no longer exists.
+    func folderPath(_ folderID: UUID) -> String {
+        var names: [String] = []
+        var currentID: UUID? = folderID
+        var visited: Set<UUID> = []
+        while let id = currentID, visited.insert(id).inserted {
+            guard let folder = folders.first(where: { $0.id == id }) else { break }
+            names.append(folder.name)
+            currentID = folder.parentID
+        }
+        return names.reversed().joined(separator: "/")
+    }
+
+    /// Every folder identifier in the subtree rooted at `id`, including `id`.
+    /// `visited` keeps corrupt (cyclic) saved data from looping forever.
+    func folderSubtreeIDs(rootedAt id: UUID) -> Set<UUID> {
+        var result: Set<UUID> = []
+        var pending: [UUID] = [id]
+        while let next = pending.popLast() {
+            guard result.insert(next).inserted else { continue }
+            for folder in folders where folder.parentID == next {
+                pending.append(folder.id)
+            }
+        }
+        return result
     }
 
     func moveNote(_ id: UUID, to folderID: UUID?) {

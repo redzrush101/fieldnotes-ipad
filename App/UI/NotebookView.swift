@@ -16,6 +16,9 @@ struct NotebookView: View {
     @State private var searchText = ""
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
 
+    @AppStorage("notesSortOrder") private var sortOrder: SortOrder = .dateEdited
+    @AppStorage("notesLayout") private var notesLayout: NotesLayout = .list
+
     @State private var folderSheet: FolderSheet?
     @State private var folderNameDraft = ""
     @State private var folderPendingDeletion: NoteFolder?
@@ -25,6 +28,7 @@ struct NotebookView: View {
         NavigationSplitView(columnVisibility: $columnVisibility) {
             FolderSidebarView(
                 selection: $folderSelection,
+                onNewSubfolder: presentNewSubfolder,
                 onRenameFolder: presentRenameFolder,
                 onDeleteFolder: presentDeleteFolderConfirmation
             )
@@ -91,7 +95,7 @@ struct NotebookView: View {
                 folderPendingDeletion = nil
             }
         } message: {
-            Text("The folder is removed and its notes move to All Notes.")
+            Text(deleteFolderMessage)
         }
     }
 
@@ -101,6 +105,8 @@ struct NotebookView: View {
         Group {
             if folderSelection == .trash {
                 TrashView(selection: $selectedNoteID, searchText: searchText)
+            } else if notesLayout == .gallery {
+                notesGallery
             } else {
                 notesList
             }
@@ -113,7 +119,9 @@ struct NotebookView: View {
         )
         .toolbar {
             if folderSelection != .trash {
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    sortMenu
+                    layoutToggle
                     Button(action: createNote) {
                         Label("New note", systemImage: "square.and.pencil")
                     }
@@ -132,59 +140,135 @@ struct NotebookView: View {
         }
     }
 
+    // MARK: - List layout
+
     private var notesList: some View {
         List(selection: $selectedNoteID) {
             if listedNotes.isEmpty {
-                Group {
-                    if searchText.isEmpty {
-                        ContentUnavailableView("No Notes", systemImage: "note.text")
-                    } else {
-                        ContentUnavailableView.search(text: searchText)
-                    }
-                }
-                .listRowSeparator(.hidden)
-                .listRowBackground(Color.clear)
+                emptyState
+                    .listRowSeparator(.hidden)
+                    .listRowBackground(Color.clear)
             } else {
-                ForEach(listedNotes) { note in
-                    NoteRowView(
-                        note: note,
-                        snippet: notebook.snippet(for: note),
-                        folderName: folderSelection == .allNotes ? notebook.folderName(for: note) : nil
-                    )
-                    .tag(note.id)
-                    .contextMenu {
-                        Button {
-                            notebook.setPinned(!note.isPinned, for: note.id)
-                        } label: {
-                            Label(
-                                note.isPinned ? "Unpin Note" : "Pin Note",
-                                systemImage: note.isPinned ? "pin.slash" : "pin"
-                            )
+                if !pinnedListedNotes.isEmpty {
+                    Section("Pinned") {
+                        ForEach(pinnedListedNotes) { note in
+                            noteRow(note)
                         }
-                        Button(role: .destructive) {
-                            notebook.deleteNote(note.id)
-                        } label: {
-                            Label("Delete Note", systemImage: "trash")
+                        .onDelete { offsets in
+                            deleteNotes(pinnedListedNotes, at: offsets)
                         }
-                    }
-                    .swipeActions(edge: .leading, allowsFullSwipe: true) {
-                        Button {
-                            notebook.setPinned(!note.isPinned, for: note.id)
-                        } label: {
-                            Label(
-                                note.isPinned ? "Unpin" : "Pin",
-                                systemImage: note.isPinned ? "pin.slash" : "pin"
-                            )
-                        }
-                        .tint(.orange)
                     }
                 }
-                .onDelete(perform: deleteNotes)
+                if !otherListedNotes.isEmpty {
+                    Section {
+                        ForEach(otherListedNotes) { note in
+                            noteRow(note)
+                        }
+                        .onDelete { offsets in
+                            deleteNotes(otherListedNotes, at: offsets)
+                        }
+                    }
+                }
             }
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .background(Color(uiColor: .secondarySystemGroupedBackground))
+    }
+
+    @ViewBuilder
+    private func noteRow(_ note: Note) -> some View {
+        NoteRowView(
+            note: note,
+            snippet: notebook.snippet(for: note),
+            folderName: folderSelection == .allNotes ? notebook.folderName(for: note) : nil
+        )
+        .tag(note.id)
+        .contextMenu {
+            noteContextMenu(note)
+        }
+        .swipeActions(edge: .leading, allowsFullSwipe: true) {
+            pinSwipeAction(note)
+        }
+    }
+
+    // MARK: - Gallery layout
+
+    private var notesGallery: some View {
+        Group {
+            if listedNotes.isEmpty {
+                emptyState
+            } else {
+                ScrollView {
+                    LazyVGrid(
+                        columns: [GridItem(.adaptive(minimum: 170), spacing: 12)],
+                        spacing: 12
+                    ) {
+                        ForEach(listedNotes) { note in
+                            Button {
+                                selectedNoteID = note.id
+                            } label: {
+                                NoteCardView(
+                                    note: note,
+                                    snippet: notebook.snippet(for: note),
+                                    folderName: folderSelection == .allNotes
+                                        ? notebook.folderName(for: note)
+                                        : nil,
+                                    isSelected: selectedNoteID == note.id
+                                )
+                            }
+                            .buttonStyle(.plain)
+                            .contextMenu {
+                                noteContextMenu(note)
+                            }
+                        }
+                    }
+                    .padding(12)
+                }
+                .background(Color(uiColor: .secondarySystemGroupedBackground))
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var emptyState: some View {
+        if searchText.isEmpty {
+            ContentUnavailableView("No Notes", systemImage: "note.text")
+        } else {
+            ContentUnavailableView.search(text: searchText)
+        }
+    }
+
+    // MARK: - Shared note actions
+
+    @ViewBuilder
+    private func noteContextMenu(_ note: Note) -> some View {
+        Button {
+            notebook.setPinned(!note.isPinned, for: note.id)
+        } label: {
+            Label(
+                note.isPinned ? "Unpin Note" : "Pin Note",
+                systemImage: note.isPinned ? "pin.slash" : "pin"
+            )
+        }
+        Button(role: .destructive) {
+            notebook.deleteNote(note.id)
+        } label: {
+            Label("Delete Note", systemImage: "trash")
+        }
+    }
+
+    @ViewBuilder
+    private func pinSwipeAction(_ note: Note) -> some View {
+        Button {
+            notebook.setPinned(!note.isPinned, for: note.id)
+        } label: {
+            Label(
+                note.isPinned ? "Unpin" : "Pin",
+                systemImage: note.isPinned ? "pin.slash" : "pin"
+            )
+        }
+        .tint(.orange)
     }
 
     @ViewBuilder
@@ -216,6 +300,14 @@ struct NotebookView: View {
             }
             Button {
                 if let selectedFolder {
+                    presentNewSubfolder(selectedFolder)
+                }
+            } label: {
+                Label("New Subfolder", systemImage: "folder.badge.plus")
+            }
+            .disabled(selectedFolder == nil)
+            Button {
+                if let selectedFolder {
                     presentRenameFolder(selectedFolder)
                 }
             } label: {
@@ -235,17 +327,49 @@ struct NotebookView: View {
         }
     }
 
+    private var sortMenu: some View {
+        Menu {
+            Picker("Sort By", selection: $sortOrder) {
+                ForEach(SortOrder.allCases) { order in
+                    Label(order.title, systemImage: order.systemImage)
+                        .tag(order)
+                }
+            }
+        } label: {
+            Label("Sort", systemImage: "arrow.up.arrow.down")
+        }
+    }
+
+    private var layoutToggle: some View {
+        Button {
+            notesLayout = notesLayout == .list ? .gallery : .list
+        } label: {
+            Label(
+                notesLayout == .list ? "Show Gallery" : "Show List",
+                systemImage: notesLayout == .list ? "square.grid.2x2" : "list.bullet"
+            )
+        }
+    }
+
     // MARK: - Derived state
 
     private var listedNotes: [Note] {
         switch folderSelection {
         case .allNotes:
-            return notebook.search(searchText, in: nil)
+            return notebook.search(searchText, in: nil, sortedBy: sortOrder)
         case .folder(let id):
-            return notebook.search(searchText, in: id)
+            return notebook.search(searchText, in: id, sortedBy: sortOrder)
         case .trash:
             return notebook.trashedNotes(matching: searchText)
         }
+    }
+
+    private var pinnedListedNotes: [Note] {
+        listedNotes.filter(\.isPinned)
+    }
+
+    private var otherListedNotes: [Note] {
+        listedNotes.filter { !$0.isPinned }
     }
 
     private var folderTitle: String {
@@ -262,6 +386,14 @@ struct NotebookView: View {
     private var selectedFolder: NoteFolder? {
         guard case .folder(let id) = folderSelection else { return nil }
         return notebook.folders.first { $0.id == id }
+    }
+
+    private var deleteFolderMessage: String {
+        guard let folder = folderPendingDeletion else { return "" }
+        if let parentID = folder.parentID {
+            return "The folder and its subfolders are removed and their notes move to “\(notebook.folderPath(parentID))”."
+        }
+        return "The folder and its subfolders are removed and their notes move to All Notes."
     }
 
     // MARK: - Actions
@@ -282,8 +414,8 @@ struct NotebookView: View {
         selectedNoteID = id
     }
 
-    private func deleteNotes(at offsets: IndexSet) {
-        let ids = offsets.map { listedNotes[$0].id }
+    private func deleteNotes(_ notes: [Note], at offsets: IndexSet) {
+        let ids = offsets.map { notes[$0].id }
         for id in ids {
             notebook.deleteNote(id)
         }
@@ -292,6 +424,11 @@ struct NotebookView: View {
     private func presentNewFolder() {
         folderNameDraft = ""
         folderSheet = .newFolder
+    }
+
+    private func presentNewSubfolder(_ parent: NoteFolder) {
+        folderNameDraft = ""
+        folderSheet = .newSubfolder(parent)
     }
 
     private func presentRenameFolder(_ folder: NoteFolder) {
@@ -310,6 +447,10 @@ struct NotebookView: View {
             if let id = notebook.createFolder(named: folderNameDraft) {
                 folderSelection = .folder(id)
             }
+        case .newSubfolder(let parent):
+            if let id = notebook.createFolder(named: folderNameDraft, in: parent.id) {
+                folderSelection = .folder(id)
+            }
         case .renameFolder(let folder):
             notebook.renameFolder(folder.id, to: folderNameDraft)
         }
@@ -320,23 +461,54 @@ struct NotebookView: View {
     private func deleteFolder() {
         guard let folder = folderPendingDeletion else { return }
         notebook.deleteFolder(folder.id)
-        if folderSelection == .folder(folder.id) {
+        if case .folder(let selectedID) = folderSelection,
+           notebook.folders.contains(where: { $0.id == selectedID }) == false {
             folderSelection = .allNotes
         }
         folderPendingDeletion = nil
     }
 }
 
+// MARK: - Sort and layout options
+
+private extension SortOrder {
+    var title: String {
+        switch self {
+        case .dateEdited: return "Date Edited"
+        case .dateCreated: return "Date Created"
+        case .titleAscending: return "Title (A–Z)"
+        case .titleDescending: return "Title (Z–A)"
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .dateEdited: return "clock"
+        case .dateCreated: return "calendar"
+        case .titleAscending: return "arrow.up"
+        case .titleDescending: return "arrow.down"
+        }
+    }
+}
+
+private enum NotesLayout: String {
+    case list
+    case gallery
+}
+
 // MARK: - Folder sheet
 
 private enum FolderSheet: Identifiable {
     case newFolder
+    case newSubfolder(NoteFolder)
     case renameFolder(NoteFolder)
 
     var id: String {
         switch self {
         case .newFolder:
             return "new-folder"
+        case .newSubfolder(let parent):
+            return "new-subfolder-\(parent.id.uuidString)"
         case .renameFolder(let folder):
             return folder.id.uuidString
         }
@@ -346,6 +518,8 @@ private enum FolderSheet: Identifiable {
         switch self {
         case .newFolder:
             return "New Folder"
+        case .newSubfolder:
+            return "New Subfolder"
         case .renameFolder:
             return "Rename Folder"
         }
@@ -355,6 +529,8 @@ private enum FolderSheet: Identifiable {
         switch self {
         case .newFolder:
             return "Enter a name for the new folder."
+        case .newSubfolder:
+            return "Enter a name for the new subfolder."
         case .renameFolder:
             return "Enter a new name for this folder."
         }
@@ -362,11 +538,97 @@ private enum FolderSheet: Identifiable {
 
     var actionTitle: String {
         switch self {
-        case .newFolder:
+        case .newFolder, .newSubfolder:
             return "Create"
         case .renameFolder:
             return "Rename"
         }
+    }
+}
+
+// MARK: - Gallery card
+
+/// One note in the gallery grid: title, preview, tags, date and pin state.
+/// Tapping the card selects the note; the parent provides the button action.
+private struct NoteCardView: View {
+    let note: Note
+    let snippet: String
+    var folderName: String?
+    let isSelected: Bool
+
+    private var displayTitle: String {
+        let trimmed = note.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? "New Note" : trimmed
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text(displayTitle)
+                    .font(.headline.weight(.bold))
+                    .lineLimit(2)
+                if note.isPinned {
+                    Image(systemName: "pin.fill")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .accessibilityLabel("Pinned")
+                }
+                Spacer(minLength: 0)
+            }
+
+            if !snippet.isEmpty {
+                Text(snippet)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(3)
+            }
+
+            Spacer(minLength: 0)
+
+            if let folderName {
+                Label(folderName, systemImage: "folder")
+                    .font(.caption2)
+                    .foregroundStyle(Color.accentColor)
+                    .lineLimit(1)
+            }
+
+            if !note.tags.isEmpty {
+                HStack(spacing: 4) {
+                    ForEach(Array(note.tags.prefix(2).enumerated()), id: \.offset) { _, tag in
+                        Text(tag)
+                            .font(.caption2.weight(.medium))
+                            .lineLimit(1)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .foregroundStyle(Color.accentColor)
+                            .background(Capsule().fill(Color.accentColor.opacity(0.12)))
+                    }
+                    if note.tags.count > 2 {
+                        Text("+\(note.tags.count - 2)")
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+
+            Text(NoteDateText.listDate(for: note.updatedAt))
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+        }
+        .frame(maxWidth: .infinity, minHeight: 132, alignment: .topLeading)
+        .padding(12)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(Color(uiColor: .tertiarySystemGroupedBackground))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(isSelected ? Color.accentColor : Color.clear, lineWidth: 2)
+        )
+        .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
 

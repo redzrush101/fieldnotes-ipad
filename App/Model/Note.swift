@@ -3,10 +3,28 @@ import Foundation
 struct NoteFolder: Identifiable, Codable, Equatable {
     let id: UUID
     var name: String
+    /// The folder this one lives in, or `nil` for a top-level folder.
+    var parentID: UUID?
 
-    init(id: UUID = UUID(), name: String) {
+    init(id: UUID = UUID(), name: String, parentID: UUID? = nil) {
         self.id = id
         self.name = name
+        self.parentID = parentID
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id
+        case name
+        case parentID
+    }
+
+    // Folders saved before subfolders existed have no `parentID`. Treating a
+    // missing value as a top-level folder keeps those files loading unchanged.
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        name = try container.decodeIfPresent(String.self, forKey: .name) ?? ""
+        parentID = try container.decodeIfPresent(UUID.self, forKey: .parentID)
     }
 }
 
@@ -38,6 +56,9 @@ struct Note: Codable, Identifiable, Equatable {
     let id: UUID
     var title: String
     var body: String
+    /// When the note was first created. Notes saved before this field existed
+    /// decode it from their `updatedAt` so ordering stays deterministic.
+    let createdAt: Date
     var updatedAt: Date
     var drawingData: Data?
     var folderID: UUID?
@@ -52,6 +73,7 @@ struct Note: Codable, Identifiable, Equatable {
         id: UUID = UUID(),
         title: String = "",
         body: String = "",
+        createdAt: Date? = nil,
         updatedAt: Date = .now,
         drawingData: Data? = nil,
         folderID: UUID? = nil,
@@ -65,6 +87,7 @@ struct Note: Codable, Identifiable, Equatable {
         self.id = id
         self.title = title
         self.body = body
+        self.createdAt = createdAt ?? updatedAt
         self.updatedAt = updatedAt
         self.drawingData = drawingData
         self.folderID = folderID
@@ -80,6 +103,7 @@ struct Note: Codable, Identifiable, Equatable {
         case id
         case title
         case body
+        case createdAt
         case updatedAt
         case drawingData
         case folderID
@@ -100,6 +124,7 @@ struct Note: Codable, Identifiable, Equatable {
         title = try container.decodeIfPresent(String.self, forKey: .title) ?? ""
         body = try container.decodeIfPresent(String.self, forKey: .body) ?? ""
         updatedAt = try container.decodeIfPresent(Date.self, forKey: .updatedAt) ?? .now
+        createdAt = try container.decodeIfPresent(Date.self, forKey: .createdAt) ?? updatedAt
         drawingData = try container.decodeIfPresent(Data.self, forKey: .drawingData)
         folderID = try container.decodeIfPresent(UUID.self, forKey: .folderID)
         isPinned = try container.decodeIfPresent(Bool.self, forKey: .isPinned) ?? false

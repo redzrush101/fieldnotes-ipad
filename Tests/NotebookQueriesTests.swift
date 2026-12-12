@@ -28,6 +28,17 @@ final class NotebookQueriesTests: XCTestCase {
         var folders: [NoteFolder]
     }
 
+    /// The shape folders had before subfolders existed: no `parentID`.
+    private struct LegacyFolderFixture: Codable {
+        let id: UUID
+        let name: String
+    }
+
+    private struct LegacyFoldersNotebookFixture: Codable {
+        var notes: [Note]
+        var folders: [LegacyFolderFixture]
+    }
+
     /// Writes a notebook file with exact timestamps and loads it through the
     /// real store, so ordering assertions do not depend on wall-clock timing.
     @MainActor
@@ -196,5 +207,165 @@ final class NotebookQueriesTests: XCTestCase {
 
         let emptyID = store.createNote()
         XCTAssertEqual(store.snippet(for: try XCTUnwrap(store.note(id: emptyID))), "")
+    }
+
+    // MARK: - Subfolders
+
+    @MainActor
+    func testSubfoldersCreateMoveDeleteAndPaths() throws {
+        let store = try makeStore()
+
+        let workID = try XCTUnwrap(store.createFolder(named: "Work"))
+        let ideasID = try XCTUnwrap(store.createFolder(named: "Ideas", in: workID))
+        let deepID = try XCTUnwrap(store.createFolder(named: "Deep", in: ideasID))
+
+        XCTAssertEqual(store.childFolders(of: nil).map(\.name), ["Work"])
+        XCTAssertEqual(store.childFolders(of: workID).map(\.name), ["Ideas"])
+        XCTAssertEqual(store.folderPath(deepID), "Work/Ideas/Deep")
+        XCTAssertNil(store.createFolder(named: "ideas", in: workID))
+
+        // The parent links survive a save and reload.
+        let reloaded = NotebookStore(directoryURL: directory)
+        XCTAssertEqual(reloaded.folderPath(deepID), "Work/Ideas/Deep")
+
+        // A folder can never move into itself or its own descendant.
+        store.moveFolder(workID, to: deepID)
+        XCTAssertEqual(store.folderPath(workID), "Work")
+        XCTAssertEqual(store.folderPath(deepID), "Work/Ideas/Deep")
+        store.moveFolder(workID, to: workID)
+        XCTAssertEqual(store.folderPath(workID), "Work")
+
+        store.moveFolder(ideasID, to: nil)
+        XCTAssertEqual(store.folderPath(ideasID), "Ideas")
+        XCTAssertEqual(store.folderPath(deepID), "Ideas/Deep")
+        XCTAssertTrue(store.childFolders(of: workID).isEmpty)
+        XCTAssertEqual(store.childFolders(of: nil).map(\.name), ["Ideas", "Work"])
+
+        store.deleteFolder(ideasID)
+        XCTAssertFalse(store.folders.contains { $0.id == ideasID })
+        XCTAssertFalse(store.folders.contains { $0.id == deepID })
+        XCTAssertTrue(store.folders.contains { $0.id == workID })
+    }
+
+    @MainActor
+    func testDeletingSubfolderMovesNotesToParentAndCountsIncludeDescendants() throws {
+        let store = try makeStore()
+        let parentID = try XCTUnwrap(store.createFolder(named: "Parent"))
+        let childID = try XCTUnwrap(store.createFolder(named: "Child", in: parentID))
+        let grandchildID = try XCTUnwrap(store.createFolder(named: "Grandchild", in: childID))
+
+        let parentNote = store.createNote(in: parentID)
+        let childNote = store.createNote(in: childID)
+        let grandchildNote = store.createNote(in: grandchildID)
+        let unfiledNote = store.createNote()
+
+        XCTAssertEqual(store.noteCount(in: parentID), 1)
+        XCTAssertEqual(store.noteCount(in: parentID, includingSubfolders: true), 3)
+        XCTAssertEqual(store.noteCount(in: childID, includingSubfolders: true), 2)
+        XCTAssertEqual(store.noteCount(in: nil, includingSubfolders: true), 4)
+        XCTAssertEqual(
+            store.folderName(for: try XCTUnwrap(store.note(id: grandchildNote))),
+            "Parent/Child/Grandchild"
+        )
+
+        // Deleting a subtree moves its notes to the deleted folder's parent.
+        store.deleteFolder(childID)
+
+        XCTAssertEqual(store.note(id: childNote)?.folderID, parentID)
+        XCTAssertEqual(store.note(id: grandchildNote)?.folderID, parentID)
+        XCTAssertEqual(store.note(id: parentNote)?.folderID, parentID)
+        XCTAssertNil(store.note(id: unfiledNote)?.folderID)
+        XCTAssertEqual(store.noteCount(in: parentID, includingSubfolders: true), 3)
+        XCTAssertEqual(store.noteCount(in: nil), 4)
+
+        // Deleting a top-level folder returns everything to All Notes.
+        store.deleteFolder(parentID)
+
+        XCTAssertNil(store.note(id: parentNote)?.folderID)
+        XCTAssertNil(store.note(id: childNote)?.folderID)
+        XCTAssertNil(store.note(id: grandchildNote)?.folderID)
+        XCTAssertEqual(store.notes.count, 4)
+    }
+
+    // MARK: - Sort orders
+
+    @MainActor
+    func testSortOrdersKeepPinnedNotesFirst() throws {
+        let pinned = Note(title: "Zebra", createdAt: date(5), updatedAt: date(5), isPinned: true)
+        let older = Note(title: "Beta", createdAt: date(30), updatedAt: date(10))
+        let newer = Note(title: "Alpha", createdAt: date(20), updatedAt: date(40))
+        let store = try makeStore(notes: [older, pinned, newer])
+
+        XCTAssertEqual(
+            store.visibleNotes(in: nil).map(\.title),
+            ["Zebra", "Alpha", "Beta"]
+        )
+        XCTAssertEqual(
+            store.visibleNotes(in: nil, sortedBy: .dateCreated).map(\.title),
+            ["Zebra", "Beta", "Alpha"]
+        )
+        XCTAssertEqual(
+            store.visibleNotes(in: nil, sortedBy: .titleAscending).map(\.title),
+            ["Zebra", "Alpha", "Beta"]
+        )
+        XCTAssertEqual(
+            store.visibleNotes(in: nil, sortedBy: .titleDescending).map(\.title),
+            ["Zebra", "Beta", "Alpha"]
+        )
+        XCTAssertEqual(
+            store.search("a", in: nil, sortedBy: .titleAscending).map(\.title),
+            ["Zebra", "Alpha", "Beta"]
+        )
+    }
+
+    // MARK: - Legacy decoding
+
+    @MainActor
+    func testLegacyFoldersWithoutParentIDLoadAtTopLevel() throws {
+        let folderID = UUID()
+        let fixture = LegacyFoldersNotebookFixture(
+            notes: [Note(title: "Old", updatedAt: date(1), folderID: folderID)],
+            folders: [LegacyFolderFixture(id: folderID, name: "Legacy")]
+        )
+        try JSONEncoder().encode(fixture)
+            .write(to: directory.appendingPathComponent("notes.json"))
+
+        let store = NotebookStore(directoryURL: directory)
+
+        XCTAssertNil(store.persistenceError)
+        let folder = try XCTUnwrap(store.folders.first)
+        XCTAssertEqual(folder.id, folderID)
+        XCTAssertEqual(folder.name, "Legacy")
+        XCTAssertNil(folder.parentID)
+        XCTAssertEqual(store.folderPath(folderID), "Legacy")
+        XCTAssertEqual(store.childFolders(of: nil).map(\.id), [folderID])
+        XCTAssertEqual(store.folderName(for: try XCTUnwrap(store.notes.first)), "Legacy")
+    }
+
+    @MainActor
+    func testLegacyNotesWithoutCreatedAtFallBackToUpdatedAt() throws {
+        struct LegacyNote: Codable {
+            let id: UUID
+            let title: String
+            let updatedAt: Date
+        }
+
+        let olderID = UUID()
+        let newerID = UUID()
+        let legacyNotes = [
+            LegacyNote(id: olderID, title: "Older", updatedAt: date(10)),
+            LegacyNote(id: newerID, title: "Newer", updatedAt: date(20))
+        ]
+        try JSONEncoder().encode(legacyNotes)
+            .write(to: directory.appendingPathComponent("notes.json"))
+
+        let store = NotebookStore(directoryURL: directory)
+
+        XCTAssertEqual(store.note(id: olderID)?.createdAt, date(10))
+        XCTAssertEqual(store.note(id: newerID)?.createdAt, date(20))
+        XCTAssertEqual(
+            store.visibleNotes(in: nil, sortedBy: .dateCreated).map(\.title),
+            ["Newer", "Older"]
+        )
     }
 }

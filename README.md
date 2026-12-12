@@ -1,6 +1,6 @@
 # Fieldnotes
 
-Fieldnotes is a native iPad notes app. Create and search notes, edit their text, and sketch with Apple Pencil using PencilKit. The app saves notes and drawings on the iPad.
+Fieldnotes is a native iPad notes app built as an open-source reimplementation of Apple Notes. It has folders and subfolders, tags, pinning, search, a rich text editor with checklists, tables, lists and math results, attachments, document scanning, markup, audio recording and transcription, note locking, PDF/Markdown sharing, and PencilKit ink with handwriting recognition and Smart Script-style text-to-handwriting synthesis that can match your own writing style. Notes and drawings are saved on the iPad.
 
 ## Build and run
 
@@ -15,8 +15,10 @@ xcodebuild -project Fieldnotes.xcodeproj -scheme Fieldnotes \
 
 ## Source layout
 
-- `App/UI/` contains the SwiftUI note list and editor plus the PencilKit canvas bridge.
-- `App/Model/` contains the note model and on-device persistence.
-- `Tests/` contains persistence tests.
+- `App/UI/` contains the SwiftUI shell, editor, and feature views (folders, trash, formatting, attachments, scanning, markup, locking, audio, tables, math, links, Smart Script).
+- `App/Model/` contains the note model, on-device persistence, and list/search queries.
+- `App/Handwriting/` contains the handwriting synthesis engine: glyph outline extraction, skeletonization, style estimation, PencilKit bridging, and the shared geometry types.
+- `Tests/` contains model, query, formatting, handwriting, adapter, table, transcription, and lock tests.
+- `scripts/add-sources.py` wires every source under `App/` and `Tests/` into the Xcode project; run it after adding files.
 
-The [Apple Notes research](docs/research.md) and [Smart Script findings](docs/findings.md) are included for reference. Fieldnotes uses public iPadOS frameworks. The extracted firmware, Apple resources, and local analysis output live under the Git-ignored `resources/` directory.
+The [Apple Notes research](docs/research.md), [Smart Script findings](docs/findings.md), and [feature parity checklist](docs/feature-parity.md) are included for reference. Fieldnotes uses public iPadOS frameworks. The extracted firmware, Apple resources, and local analysis output live under the Git-ignored `resources/` directory.
