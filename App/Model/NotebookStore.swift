@@ -5,11 +5,16 @@ import Observation
 @Observable
 final class NotebookStore {
     private(set) var notes: [Note] = []
+    private(set) var folders: [NoteFolder] = []
     private(set) var persistenceError: String?
 
     private let directoryURL: URL
     private let fileURL: URL
     private var canWrite = true
+
+    private var attachmentsDirectoryURL: URL {
+        directoryURL.appendingPathComponent("attachments", isDirectory: true)
+    }
 
     /// Creates a store in the app's Application Support directory. Supplying a
     /// directory is useful for isolated tests and previews.
@@ -33,9 +38,11 @@ final class NotebookStore {
         notes.first { $0.id == id }
     }
 
+    // MARK: - Notes
+
     @discardableResult
-    func createNote() -> UUID {
-        let note = Note()
+    func createNote(in folderID: UUID? = nil) -> UUID {
+        let note = Note(folderID: validFolderID(folderID))
         notes.insert(note, at: 0)
         persist()
         return note.id
@@ -53,21 +60,201 @@ final class NotebookStore {
         update(id: id) { $0.drawingData = data }
     }
 
+    /// Stores an attributed/rich text representation while keeping the plain
+    /// body in sync for search and for editors that only show text.
+    func updateRichText(_ data: Data?, plainText: String, for id: UUID) {
+        update(id: id) {
+            $0.richTextData = data
+            $0.body = plainText
+        }
+    }
+
+    func setPinned(_ pinned: Bool, for id: UUID) {
+        update(id: id) { $0.isPinned = pinned }
+    }
+
+    func setTags(_ tags: [String], for id: UUID) {
+        update(id: id) { $0.tags = tags }
+    }
+
+    /// Moves a note to the trash. The note stays in `notes` so it can be
+    /// restored; callers should hide notes whose `deletedAt` is not nil.
     func deleteNote(_ id: UUID) {
-        guard notes.contains(where: { $0.id == id }) else { return }
-        notes.removeAll { $0.id == id }
+        update(id: id) { note in
+            if note.deletedAt == nil {
+                note.deletedAt = .now
+            }
+        }
+    }
+
+    func restoreNote(_ id: UUID) {
+        update(id: id) { $0.deletedAt = nil }
+    }
+
+    /// Permanently removes a note and all of its attachment bytes. The
+    /// original JSON is left untouched when it could not be read.
+    func permanentlyDeleteNote(_ id: UUID) {
+        guard let index = notes.firstIndex(where: { $0.id == id }) else { return }
+        notes.remove(at: index)
+        if persist() {
+            removeAttachments(for: id)
+        }
+    }
+
+    // MARK: - Folders
+
+    @discardableResult
+    func createFolder(named name: String) -> UUID? {
+        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedName.isEmpty else { return nil }
+        guard !folders.contains(where: { $0.name.isSameFolderName(as: trimmedName) }) else {
+            return nil
+        }
+
+        let folder = NoteFolder(name: trimmedName)
+        folders.append(folder)
+        persist()
+        return folder.id
+    }
+
+    func renameFolder(_ id: UUID, to name: String) {
+        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedName.isEmpty else { return }
+        guard let index = folders.firstIndex(where: { $0.id == id }) else { return }
+        guard !folders.enumerated().contains(where: { offset, folder in
+            offset != index && folder.name.isSameFolderName(as: trimmedName)
+        }) else { return }
+        guard folders[index].name != trimmedName else { return }
+
+        folders[index].name = trimmedName
         persist()
     }
 
-    private func update(id: UUID, change: (inout Note) -> Void) {
-        guard let index = notes.firstIndex(where: { $0.id == id }) else { return }
+    /// Removes a folder and returns any notes it contained to the default
+    /// (unfiled) area rather than deleting them.
+    func deleteFolder(_ id: UUID) {
+        guard let index = folders.firstIndex(where: { $0.id == id }) else { return }
+        folders.remove(at: index)
+
+        for noteIndex in notes.indices where notes[noteIndex].folderID == id {
+            notes[noteIndex].folderID = nil
+        }
+        persist()
+    }
+
+    func moveNote(_ id: UUID, to folderID: UUID?) {
+        guard note(id: id) != nil else { return }
+        guard let destination = validFolderID(folderID) else {
+            update(id: id) { $0.folderID = nil }
+            return
+        }
+        update(id: id) { $0.folderID = destination }
+    }
+
+    // MARK: - Checklists
+
+    func addChecklistItem(to id: UUID) {
+        update(id: id) { $0.checklist.append(ChecklistItem()) }
+    }
+
+    func updateChecklistItem(_ id: UUID, text: String, for noteID: UUID) {
+        update(id: noteID) { note in
+            guard let index = note.checklist.firstIndex(where: { $0.id == id }) else { return }
+            note.checklist[index].text = text
+        }
+    }
+
+    func setChecklistItem(_ id: UUID, checked: Bool, for noteID: UUID) {
+        update(id: noteID) { note in
+            guard let index = note.checklist.firstIndex(where: { $0.id == id }) else { return }
+            note.checklist[index].isChecked = checked
+        }
+    }
+
+    func deleteChecklistItem(_ id: UUID, from noteID: UUID) {
+        update(id: noteID) { note in
+            note.checklist.removeAll { $0.id == id }
+        }
+    }
+
+    // MARK: - Attachments
+
+    func addAttachment(
+        data: Data,
+        filename: String,
+        typeIdentifier: String,
+        to noteID: UUID
+    ) {
+        guard note(id: noteID) != nil else { return }
+
+        let attachment = NoteAttachment(
+            filename: safeAttachmentFilename(filename),
+            typeIdentifier: typeIdentifier
+        )
+        let destinationURL = attachmentFileURL(for: attachment, in: noteID)
+
+        do {
+            try FileManager.default.createDirectory(
+                at: destinationURL.deletingLastPathComponent(),
+                withIntermediateDirectories: true
+            )
+            // .atomic writes a temporary file and renames it into place, so a
+            // failed copy cannot leave a partially written attachment.
+            try data.write(to: destinationURL, options: .atomic)
+        } catch {
+            persistenceError = "Could not save attachment: \(error.localizedDescription)"
+            return
+        }
+
+        update(id: noteID) { $0.attachments.append(attachment) }
+    }
+
+    func removeAttachment(_ id: UUID, from noteID: UUID) {
+        guard let note = note(id: noteID),
+              let attachment = note.attachments.first(where: { $0.id == id }) else {
+            return
+        }
+
+        let removed = update(id: noteID) { note in
+            note.attachments.removeAll { $0.id == id }
+        }
+        // Only remove the bytes once the updated metadata is safely on disk.
+        // If saving failed, leaving the file behind is safer than a dangling
+        // attachment reference after the next launch.
+        if removed {
+            let fileURL = attachmentFileURL(for: attachment, in: noteID)
+            try? FileManager.default.removeItem(at: fileURL)
+            removeAttachmentDirectoryIfEmpty(for: noteID)
+        }
+    }
+
+    func attachmentURL(_ id: UUID, in noteID: UUID) -> URL? {
+        guard let note = note(id: noteID),
+              let attachment = note.attachments.first(where: { $0.id == id }) else {
+            return nil
+        }
+
+        let url = attachmentFileURL(for: attachment, in: noteID)
+        return FileManager.default.fileExists(atPath: url.path) ? url : nil
+    }
+
+    // MARK: - Internal storage
+
+    @discardableResult
+    private func update(id: UUID, change: (inout Note) -> Void) -> Bool {
+        guard let index = notes.firstIndex(where: { $0.id == id }) else { return false }
         var note = notes[index]
         change(&note)
-        guard note != notes[index] else { return }
+        guard note != notes[index] else { return false }
         note.updatedAt = .now
         notes.remove(at: index)
         notes.insert(note, at: 0)
-        persist()
+        return persist()
+    }
+
+    private func validFolderID(_ folderID: UUID?) -> UUID? {
+        guard let folderID else { return nil }
+        return folders.contains(where: { $0.id == folderID }) ? folderID : nil
     }
 
     private func load() {
@@ -76,15 +263,29 @@ final class NotebookStore {
 
         do {
             let data = try Data(contentsOf: fileURL)
-            notes = try JSONDecoder().decode([Note].self, from: data)
+            let decoder = JSONDecoder()
+
+            // Earlier releases stored a bare [Note] array. Try that first so
+            // those files migrate without losing identifiers or content.
+            if let legacyNotes = try? decoder.decode([Note].self, from: data) {
+                notes = legacyNotes
+                folders = []
+                return
+            }
+
+            let stored = try decoder.decode(StoredNotebook.self, from: data)
+            notes = stored.notes
+            folders = stored.folders
         } catch {
+            // Never overwrite a file we could not understand.
             canWrite = false
             persistenceError = "Could not load notes: \(error.localizedDescription)"
         }
     }
 
-    private func persist() {
-        guard canWrite else { return }
+    @discardableResult
+    private func persist() -> Bool {
+        guard canWrite else { return false }
         do {
             try FileManager.default.createDirectory(
                 at: directoryURL,
@@ -92,13 +293,86 @@ final class NotebookStore {
             )
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-            let data = try encoder.encode(notes)
+            let data = try encoder.encode(StoredNotebook(notes: notes, folders: folders))
             // Data.write(.atomic) replaces the file only after the complete
             // encoded document is ready, so a failed save leaves the old file.
             try data.write(to: fileURL, options: .atomic)
             persistenceError = nil
+            return true
         } catch {
             persistenceError = "Could not save notes: \(error.localizedDescription)"
+            return false
         }
+    }
+
+    // MARK: - Attachment files
+
+    private func attachmentFileURL(for attachment: NoteAttachment, in noteID: UUID) -> URL {
+        let directory = attachmentsDirectoryURL
+            .appendingPathComponent(noteID.uuidString, isDirectory: true)
+        let storedName = "\(attachment.id.uuidString)-\(safeAttachmentFilename(attachment.filename))"
+        return directory.appendingPathComponent(storedName)
+    }
+
+    private func removeAttachments(for noteID: UUID) {
+        let directory = attachmentsDirectoryURL
+            .appendingPathComponent(noteID.uuidString, isDirectory: true)
+        try? FileManager.default.removeItem(at: directory)
+    }
+
+    private func removeAttachmentDirectoryIfEmpty(for noteID: UUID) {
+        let directory = attachmentsDirectoryURL
+            .appendingPathComponent(noteID.uuidString, isDirectory: true)
+        guard let contents = try? FileManager.default.contentsOfDirectory(atPath: directory.path),
+              contents.isEmpty else {
+            return
+        }
+        try? FileManager.default.removeItem(at: directory)
+    }
+
+    /// Keeps only a single, harmless path component. Attachment bytes are
+    /// always stored under a generated identifier, never under the original
+    /// name supplied by a document or a person.
+    private func safeAttachmentFilename(_ filename: String) -> String {
+        let trimmed = filename.trimmingCharacters(in: .whitespacesAndNewlines)
+        let component = URL(fileURLWithPath: trimmed).lastPathComponent
+        let allowed = CharacterSet.alphanumerics.union(
+            CharacterSet(charactersIn: "._- ")
+        )
+        let sanitizedScalars = component.unicodeScalars.map { scalar in
+            allowed.contains(scalar) ? Character(scalar) : "_"
+        }
+        var sanitized = String(sanitizedScalars)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+
+        if sanitized.isEmpty || sanitized == "." || sanitized == ".." {
+            sanitized = "attachment"
+        }
+        if sanitized.count > 120 {
+            sanitized = String(sanitized.prefix(120))
+        }
+        return sanitized
+    }
+}
+
+private struct StoredNotebook: Codable {
+    var notes: [Note]
+    var folders: [NoteFolder]
+
+    init(notes: [Note], folders: [NoteFolder]) {
+        self.notes = notes
+        self.folders = folders
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        notes = try container.decodeIfPresent([Note].self, forKey: .notes) ?? []
+        folders = try container.decodeIfPresent([NoteFolder].self, forKey: .folders) ?? []
+    }
+}
+
+private extension String {
+    func isSameFolderName(as other: String) -> Bool {
+        compare(other, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame
     }
 }
