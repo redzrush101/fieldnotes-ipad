@@ -1,0 +1,30 @@
+# iPadOS 27.2.1 build 24B156 findings
+
+## The original app
+
+The SHA-256-verified iPad14,3 restore archive contains the full app at `/private/var/staged_system_apps/MobileNotes.app`. The executable is an ARM64e Mach-O named `MobileNotes`. Its Info.plist reports `com.apple.mobilenotes`, version `2.13`, build `3001.42.1`. The staged bundle includes its asset catalog, localizations and signature resources. `/System/Library/AppPlaceholders/MobileNotes.app` is a separate bundle with placeholder assets and an entitlement plist.
+
+`MobileNotes` calls `UIApplicationMain` at its decompiled entry point. Its Mach-O load commands directly list NotesEditor, NotesUI, NotesShared, NotesSupport, NotesUIServices, PencilKit and PaperKit. The NotesEditor metadata includes `ICNoteEditorDrawingController` and PencilKit drawing and Scribble integration. Reverse imports in the cache show that NotesUI, PencilKit, and PaperKit each link CoreHandwriting. The `/usr/libexec/handwritingd` executable also links it directly.
+
+## Smart Script and personalization
+
+| Component | Evidence in 24B156 |
+| --- | --- |
+| PencilKit AutoRefine | `PKAutoRefineTaskCoordinator` at `0x1cafd2c48` receives strokes, a transcription and a drawing UUID. Decompiled code invokes `PKAutoRefineTask`’s `executeSynthesisWithSession:processingBlock:completionBlock:`, whose entry is `0x1cb012908`. |
+| CoreHandwriting client | `CHRemoteTextSynthesizer` conforms to `CHSynthesizingText` and has an `NSXPCConnection`. Recovered methods cover generating a drawing from text, refining an existing drawing, replacing text, and querying the style inventory. Its `refineDrawing:transcription:options:shouldCancel:error:` entry is `0x1c563335c`. |
+| System service | `com.apple.handwritingd.plist` starts `/usr/libexec/handwritingd` and registers `com.apple.handwritingd.remoterecognition`, `com.apple.handwritingd.pksettings`, and `com.apple.handwritingd.pkanalytics`. The daemon’s ObjC metadata shows that `CHRemoteRecognitionServer` implements `CHRemoteRequestProtocol`, with requests for recognition, inventory, line wrapping, and synthesis string chunking. The synthesis handler at `0x100009ca4` inspects the active connection and conditionally dispatches the request to its synthesis handler. |
+| Synthesis engine | CoreHandwriting’s `CHSynthesisRequestConcreteHandler` holds a text synthesizer, a style inventory, and a fast-path character personalizer. Cache metadata identifies a fast-path synthesizer, locale fallback, and diffusion text synthesizers for Latin, Korean, and Chinese/Japanese. These are native stroke synthesis components. |
+
+`CoreHandwriting.plist` lists `synthesis` as `FeatureComplete`. The restore filesystem contains 15 compiled model bundles in the framework, covering CTC recognition, math, and stroke-processing resources. It also contains diffusion character maps and default style inventories. The daemon’s signed entitlements name `com.apple.MobileAsset.UAF.Handwriting.Synthesis`, an embedded `handwritingd` sandbox profile, and the restricted `group.com.apple.corehandwriting` application group. Extraction found no payload files under the named UAF handwriting asset directories. The runtime model revision and a real user’s style inventory remain unverified.
+
+The static evidence verifies the component dependencies and the call from the PencilKit coordinator into its synthesis task. It also establishes the daemon’s synthesis request interface. A live trace would be needed to attribute every request or model selection to a specific Notes UI action. The automatic cache XPC scan resolved no CoreHandwriting `interfaceWithProtocol:` callsites and reported a missing helper-stub section. The XPC findings above come from launch configuration, ObjC metadata, and the daemon’s disassembly and decompilation.
+
+## Platform trust and deployment
+
+The staged Notes binary’s CodeDirectory reports an ad hoc signature. Its 20-byte CDHash, `fada7e57883a41566ae3452d79be3d3fc1023ecd`, matches an entry in `Firmware/141-09563-224.dmg.aea.trustcache`. The executable contains `platform-application`, `com.apple.private.security.storage.Notes`, and `com.apple.handwritingd.allowBackgroundRecognition`. The trust cache and entitlements describe the firmware’s platform app identity. An independently provisioned IPA has its own signing identity and entitlement validation. Apple’s stock installation is the native reuse path available on a supported iPad. Neither installation of a copied bundle nor access to personalized synthesis from an independently signed app was tested on a device. [Apple Notes](https://apps.apple.com/us/app/notes/id1110145109) · [Apple Platform Security](https://support.apple.com/guide/security/app-code-signing-process-sec7c917bf14/web) · [Apple entitlement validation](https://developer.apple.com/library/archive/technotes/tn2415/_index.html)
+
+Developer Mode permits development-signed app execution subject to provisioning. Apple’s alternative-distribution process has its own notarization and signing requirements. Neither mechanism provides the restore image’s platform trust or handwriting daemon sandbox access to a new app identity. [Apple Developer Mode](https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device) · [Apple alternative distribution](https://developer.apple.com/support/dma-and-apps-in-the-eu/)
+
+## Local evidence
+
+The extraction is in `resources/builds/24B156/`. `rootfs/` holds the staged bundle and service files. `cache/` holds the full iPadOS arm64e cache set and image index. `libraries/` holds eight analysis copies made from those cached images with slide information applied. `analysis/` holds the load commands, ObjC and Swift metadata, entitlements, service disassembly, and trust-cache match. `resources/decompilation/` holds focused pseudocode for Notes, PencilKit, CoreHandwriting, and `handwritingd`. The decompiler reported unresolved ARM64e instructions and imperfect argument recovery for some framework methods, so the findings also use the original instructions and metadata.

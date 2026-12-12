@@ -1,0 +1,69 @@
+name: macOS checks
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tooling:
+    name: Tooling and source checks
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Nix
+        uses: cachix/install-nix-action@v31
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+
+      - name: Check tools and source
+        shell: bash
+        run: |
+          set -euo pipefail
+          nix develop --command bash -euo pipefail -s <<'CHECKS'
+            for tool in shellcheck python3 llvm-objdump ipsw; do
+              command -v "$tool"
+            done
+
+            if [[ -d scripts ]]; then
+              mapfile -t shell_scripts < <(find scripts -type f -name "*.sh" -print | sort)
+              if ((${#shell_scripts[@]})); then
+                shellcheck "${shell_scripts[@]}"
+              fi
+
+              mapfile -t python_sources < <(find scripts -type f -name "*.py" -print | sort)
+              if ((${#python_sources[@]})); then
+              if ((${#python_sources[@]})); then
+                python3 -c "import ast, pathlib, sys; [ast.parse(pathlib.Path(p).read_text(), filename=p) for p in sys.argv[1:]]" "${python_sources[@]}"
+              fi
+              fi
+            fi
+
+            if [[ -d tests ]]; then
+              python3 -m unittest discover -s tests -v
+            fi
+
+          CHECKS
+
+      - name: Compile and inspect an iOS Mach-O test fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          sdk=$(xcrun --sdk iphoneos --show-sdk-path)
+          fixture_dir=$(mktemp -d)
+          trap 'rm -rf -- "$fixture_dir"' EXIT
+          printf 'int mach_o_probe(void) { return 42; }\n' > "$fixture_dir/probe.c"
+          xcrun --sdk iphoneos clang -target arm64-apple-ios18.0 -isysroot "$sdk" \
+            -dynamiclib "$fixture_dir/probe.c" -o "$fixture_dir/probe.dylib"
+          codesign --force --sign - "$fixture_dir/probe.dylib"
+          codesign --verify --strict "$fixture_dir/probe.dylib"
+          nix develop --command bash scripts/analyze-notes.sh --binary "$fixture_dir/probe.dylib" \
+            --output-dir resources/ci-probe
+          grep -q '^Architecture: arm64' resources/ci-probe/001-probe.dylib/macho-structure.txt
+          grep -q '_mach_o_probe' resources/ci-probe/001-probe.dylib/symbols.txt

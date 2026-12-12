@@ -1,0 +1,12 @@
+/resources/
+/result
+/result-*
+/.direnv/
+__pycache__/
+/.build/
+/build/
+/DerivedData/
+xcuserdata/
+*.xcuserstate
+*.xcresult
+*.ipa
