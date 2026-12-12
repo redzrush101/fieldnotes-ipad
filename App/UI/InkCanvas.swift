@@ -1,3 +1,4 @@
+import Observation
 import PencilKit
 import SwiftUI
 import Vision
@@ -9,8 +10,21 @@ struct InkCanvas: View {
     let noteID: UUID
     let drawingData: Data?
     let onDrawingChanged: (UUID, Data?) -> Void
+
     @State private var toolPickerRequest: UUID?
     @State private var recognizesInk = false
+    @State private var smartScriptRequest: SmartScriptRequest?
+    @State private var canvasController = InkCanvasController()
+
+    init(
+        noteID: UUID,
+        drawingData: Data?,
+        onDrawingChanged: @escaping (UUID, Data?) -> Void
+    ) {
+        self.noteID = noteID
+        self.drawingData = drawingData
+        self.onDrawingChanged = onDrawingChanged
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -18,12 +32,35 @@ struct InkCanvas: View {
                 Label("Sketch", systemImage: "scribble")
                     .font(.headline)
                 Spacer()
+                if canvasController.canUndoInsertion {
+                    Button("Undo insert", systemImage: "arrow.uturn.backward") {
+                        canvasController.undoInsertion()
+                    }
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(.bordered)
+                }
                 if drawingData != nil {
                     Button("Recognize handwriting", systemImage: "text.viewfinder") {
                         recognizesInk = true
                     }
                     .labelStyle(.iconOnly)
                     .buttonStyle(.bordered)
+                }
+                Button("Smart Script", systemImage: "wand.and.stars") {
+                    openSmartScript()
+                }
+                .labelStyle(.iconOnly)
+                .buttonStyle(.bordered)
+                .sheet(item: $smartScriptRequest) { request in
+                    SmartScriptSheet(
+                        drawing: request.drawing,
+                        writingWidth: request.writingWidth
+                    ) { strokes in
+                        // The sheet is the only insertion path, and it hands
+                        // strokes back exactly once. Nothing is written to the
+                        // canvas while the sheet is still open.
+                        canvasController.insert(strokes)
+                    }
                 }
                 Button("Drawing tools", systemImage: "pencil.tip") {
                     toolPickerRequest = UUID()
@@ -36,6 +73,7 @@ struct InkCanvas: View {
                 noteID: noteID,
                 drawingData: drawingData,
                 toolPickerRequest: toolPickerRequest,
+                controller: canvasController,
                 onDrawingChanged: onDrawingChanged
             )
             .frame(height: 320)
@@ -54,15 +92,142 @@ struct InkCanvas: View {
             }
         }
     }
+
+    /// Captures the live drawing at the moment the sheet opens so that
+    /// "Match my handwriting" sees ink that has not been persisted yet.
+    private func openSmartScript() {
+        let drawing = canvasController.currentDrawing()
+            ?? drawingData.flatMap { try? PKDrawing(data: $0) }
+            ?? PKDrawing()
+        let canvasWidth = canvasController.currentCanvasWidth() ?? 520
+        let writingWidth = max(canvasWidth - 48, 240)
+        smartScriptRequest = SmartScriptRequest(drawing: drawing, writingWidth: writingWidth)
+    }
+}
+
+private struct SmartScriptRequest: Identifiable {
+    let id = UUID()
+    let drawing: PKDrawing
+    let writingWidth: CGFloat
+}
+
+/// Bridges SwiftUI to the live `DrawingCanvasView` so toolbar actions can read
+/// the current drawing, append synthesized ink, and drive undo.
+@Observable
+private final class InkCanvasController {
+    @ObservationIgnored weak var canvas: DrawingCanvasView?
+    private(set) var canUndoInsertion = false
+    @ObservationIgnored private var insertion: Insertion?
+
+    /// The exact insertion that the Undo button can reverse. It is discarded
+    /// as soon as the drawing changes in any other way, so undo can never
+    /// restore stale ink over newer strokes.
+    private struct Insertion {
+        let previousDrawing: PKDrawing
+        let strokeCount: Int
+        let resultData: Data
+    }
+
+    func attach(_ canvas: DrawingCanvasView) {
+        if self.canvas !== canvas {
+            clearInsertionUndo()
+        }
+        self.canvas = canvas
+    }
+
+    func detach(_ canvas: DrawingCanvasView) {
+        if self.canvas === canvas {
+            self.canvas = nil
+            clearInsertionUndo()
+        }
+    }
+
+    /// Called before the canvas loads another note's drawing.
+    func prepareForNoteChange() {
+        clearInsertionUndo()
+    }
+
+    func currentDrawing() -> PKDrawing? {
+        canvas?.drawing
+    }
+
+    func currentCanvasWidth() -> CGFloat? {
+        canvas?.bounds.width
+    }
+
+    /// Appends handwriting below the existing ink and remembers how to undo
+    /// exactly that change.
+    func insert(_ strokes: [HandwritingStroke]) {
+        guard let canvas, !strokes.isEmpty else { return }
+
+        let inkColor = (canvas.tool as? PKInkingTool)?.ink.color ?? UIColor.label
+        let padding: CGFloat = 24
+        let existingBounds = canvas.drawing.bounds
+        let offset = canvas.drawing.strokes.isEmpty
+            ? CGPoint(x: padding, y: padding)
+            : CGPoint(x: padding, y: max(existingBounds.maxY, 0) + padding)
+
+        let inserted = PencilKitAdapter.pencilStrokes(
+            from: strokes,
+            inkColor: inkColor,
+            in: offset
+        )
+        guard !inserted.isEmpty else { return }
+
+        let previous = canvas.drawing
+        canvas.drawing = PKDrawing(strokes: previous.strokes + inserted)
+        insertion = Insertion(
+            previousDrawing: previous,
+            strokeCount: canvas.drawing.strokes.count,
+            resultData: canvas.drawing.dataRepresentation()
+        )
+        canUndoInsertion = true
+        canvas.updateExtent()
+
+        let insertedBounds = inserted.reduce(CGRect.null) { $0.union($1.renderBounds) }
+        if !insertedBounds.isNull {
+            canvas.scrollRectToVisible(insertedBounds.insetBy(dx: -20, dy: -20), animated: true)
+        }
+    }
+
+    /// Called by the canvas delegate after any drawing change. A different
+    /// stroke count means someone drew, erased, or undid something since the
+    /// insertion, so the insertion is no longer the last change.
+    func drawingDidChange() {
+        guard let canvas, let insertion else { return }
+        if canvas.drawing.strokes.count != insertion.strokeCount {
+            clearInsertionUndo()
+        }
+    }
+
+    func undoInsertion() {
+        guard let canvas, let insertion else { return }
+        guard canvas.drawing.strokes.count == insertion.strokeCount,
+              canvas.drawing.dataRepresentation() == insertion.resultData else {
+            clearInsertionUndo()
+            return
+        }
+        canvas.drawing = insertion.previousDrawing
+        clearInsertionUndo()
+        canvas.updateExtent()
+    }
+
+    private func clearInsertionUndo() {
+        insertion = nil
+        canUndoInsertion = false
+    }
 }
 
 private struct PencilCanvasRepresentable: UIViewRepresentable {
     let noteID: UUID
     let drawingData: Data?
     let toolPickerRequest: UUID?
+    let controller: InkCanvasController
     let onDrawingChanged: (UUID, Data?) -> Void
 
-    func makeCoordinator() -> Coordinator { Coordinator() }
+    func makeCoordinator() -> Coordinator {
+        Coordinator(controller: controller)
+    }
 
     func makeUIView(context: Context) -> DrawingCanvasView {
         let canvas = DrawingCanvasView()
@@ -81,6 +246,7 @@ private struct PencilCanvasRepresentable: UIViewRepresentable {
         coordinator.currentID = noteID
         coordinator.onDrawingChanged = onDrawingChanged
         coordinator.load(drawingData, into: canvas)
+        controller.attach(canvas)
         return canvas
     }
 
@@ -88,6 +254,7 @@ private struct PencilCanvasRepresentable: UIViewRepresentable {
         let coordinator = context.coordinator
         if coordinator.currentID != noteID {
             coordinator.persist(canvas.drawing, for: coordinator.currentID, deferUpdate: true)
+            controller.prepareForNoteChange()
             coordinator.currentID = noteID
             coordinator.lastEmittedData = nil
             coordinator.load(drawingData, into: canvas)
@@ -106,9 +273,11 @@ private struct PencilCanvasRepresentable: UIViewRepresentable {
         coordinator.persist(canvas.drawing, for: coordinator.currentID, deferUpdate: true)
         coordinator.picker?.setVisible(false, forFirstResponder: canvas)
         coordinator.picker?.removeObserver(canvas)
+        coordinator.controller.detach(canvas)
     }
 
     final class Coordinator: NSObject, PKCanvasViewDelegate {
+        let controller: InkCanvasController
         var currentID: UUID?
         var onDrawingChanged: ((UUID, Data?) -> Void)?
         var lastLoadedData: Data?
@@ -116,6 +285,10 @@ private struct PencilCanvasRepresentable: UIViewRepresentable {
         var lastToolPickerRequest: UUID?
         var picker: PKToolPicker?
         private var isLoadingDrawing = false
+
+        init(controller: InkCanvasController) {
+            self.controller = controller
+        }
 
         func showPicker(for canvas: PKCanvasView) {
             guard canvas.window != nil else { return }
@@ -158,6 +331,7 @@ private struct PencilCanvasRepresentable: UIViewRepresentable {
         func canvasViewDrawingDidChange(_ canvasView: PKCanvasView) {
             guard !isLoadingDrawing else { return }
             (canvasView as? DrawingCanvasView)?.updateExtent()
+            controller.drawingDidChange()
             persist(canvasView.drawing, for: currentID)
         }
     }

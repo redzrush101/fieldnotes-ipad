@@ -1,60 +1,124 @@
 import SwiftUI
 
+/// What the notes column is showing: every note, one folder, or the trash.
+enum FolderSelection: Hashable {
+    case allNotes
+    case folder(UUID)
+    case trash
+}
+
+/// The three-column iPad shell: folders on the left, the note list in the
+/// middle and the selected note on the right.
 struct NotebookView: View {
     @Environment(NotebookStore.self) private var notebook
-    @State private var selection: UUID?
+    @State private var folderSelection: FolderSelection = .allNotes
+    @State private var selectedNoteID: UUID?
     @State private var searchText = ""
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
 
-    private var filteredNotes: [Note] {
-        guard !searchText.isEmpty else { return notebook.notes }
-        return notebook.notes.filter {
-            $0.title.localizedCaseInsensitiveContains(searchText)
-                || $0.body.localizedCaseInsensitiveContains(searchText)
-        }
-    }
+    @State private var folderSheet: FolderSheet?
+    @State private var folderNameDraft = ""
+    @State private var folderPendingDeletion: NoteFolder?
+    @State private var showingDeleteFolderConfirmation = false
 
     var body: some View {
         NavigationSplitView(columnVisibility: $columnVisibility) {
-            noteList
-                .navigationTitle("Fieldnotes")
-                .navigationBarTitleDisplayMode(.large)
-                .toolbar {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button(action: createNote) {
-                            Label("New note", systemImage: "square.and.pencil")
-                        }
-                        .accessibilityHint("Creates a note and opens it for editing")
-                    }
-                }
-        } detail: {
-            Group {
-                if let selection, notebook.note(id: selection) != nil {
-                    NoteDetailView(noteID: selection)
-                        .id(selection)
-                } else {
-                    ContentUnavailableView(
-                        "Choose a note",
-                        systemImage: "note.text",
-                        description: Text("Select a note or create a new one.")
-                    )
+            FolderSidebarView(
+                selection: $folderSelection,
+                onRenameFolder: presentRenameFolder,
+                onDeleteFolder: presentDeleteFolderConfirmation
+            )
+            .navigationTitle("Folders")
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    folderMenu
                 }
             }
-            .background(Color(uiColor: .systemGroupedBackground))
+        } content: {
+            notesColumn
+        } detail: {
+            detailColumn
         }
         .navigationSplitViewStyle(.balanced)
-        .searchable(text: $searchText, prompt: "Search notes")
-        .onChange(of: notebook.notes.map(\.id)) { _, ids in
-            if let selection, !ids.contains(selection) {
-                self.selection = filteredNotes.first?.id ?? ids.first
-            }
-            if self.selection == nil {
-                self.selection = filteredNotes.first?.id
+        .onAppear {
+            if selectedNoteID == nil {
+                selectedNoteID = listedNotes.first?.id
             }
         }
-        .onChange(of: searchText) { _, _ in
-            if let selection, !filteredNotes.contains(where: { $0.id == selection }) {
-                self.selection = filteredNotes.first?.id
+        .onChange(of: folderSelection) { _, _ in
+            searchText = ""
+        }
+        .onChange(of: listedNotes.map(\.id)) { _, ids in
+            if let selectedNoteID, ids.contains(selectedNoteID) { return }
+            selectedNoteID = ids.first
+        }
+        .onChange(of: notebook.folders.map(\.id)) { _, ids in
+            if case .folder(let id) = folderSelection, !ids.contains(id) {
+                folderSelection = .allNotes
+            }
+        }
+        .alert(
+            Text(folderSheet?.title ?? "Folder"),
+            isPresented: Binding(
+                get: { folderSheet != nil },
+                set: { isPresented in
+                    if !isPresented { folderSheet = nil }
+                }
+            ),
+            presenting: folderSheet
+        ) { sheet in
+            TextField("Folder name", text: $folderNameDraft)
+            Button("Cancel", role: .cancel) {
+                folderSheet = nil
+            }
+            Button(sheet.actionTitle) {
+                commit(sheet)
+            }
+        } message: { sheet in
+            Text(sheet.message)
+        }
+        .confirmationDialog(
+            Text("Delete Folder?"),
+            isPresented: $showingDeleteFolderConfirmation,
+            titleVisibility: .visible
+        ) {
+            Button(role: .destructive) {
+                deleteFolder()
+            } label: {
+                Label("Delete Folder", systemImage: "trash")
+            }
+            Button("Cancel", role: .cancel) {
+                folderPendingDeletion = nil
+            }
+        } message: {
+            Text("The folder is removed and its notes move to All Notes.")
+        }
+    }
+
+    // MARK: - Columns
+
+    private var notesColumn: some View {
+        Group {
+            if folderSelection == .trash {
+                TrashView(selection: $selectedNoteID, searchText: searchText)
+            } else {
+                notesList
+            }
+        }
+        .navigationTitle(folderTitle)
+        .searchable(
+            text: $searchText,
+            placement: .navigationBarDrawer(displayMode: .always),
+            prompt: Text(folderSelection == .trash ? "Search deleted notes" : "Search notes")
+        )
+        .toolbar {
+            if folderSelection != .trash {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button(action: createNote) {
+                        Label("New note", systemImage: "square.and.pencil")
+                    }
+                    .accessibilityHint("Creates a note in the current folder and opens it for editing")
+                }
             }
         }
         .safeAreaInset(edge: .bottom) {
@@ -68,12 +132,12 @@ struct NotebookView: View {
         }
     }
 
-    private var noteList: some View {
-        List(selection: $selection) {
-            if filteredNotes.isEmpty {
+    private var notesList: some View {
+        List(selection: $selectedNoteID) {
+            if listedNotes.isEmpty {
                 Group {
                     if searchText.isEmpty {
-                        ContentUnavailableView("No notes", systemImage: "note.text")
+                        ContentUnavailableView("No Notes", systemImage: "note.text")
                     } else {
                         ContentUnavailableView.search(text: searchText)
                     }
@@ -81,16 +145,38 @@ struct NotebookView: View {
                 .listRowSeparator(.hidden)
                 .listRowBackground(Color.clear)
             } else {
-                ForEach(filteredNotes, id: \.id) { note in
-                    NavigationLink(value: note.id) {
-                        NoteRow(note: note)
-                    }
-                    .listRowSeparator(.hidden)
-                    .listRowBackground(Color.clear)
+                ForEach(listedNotes) { note in
+                    NoteRowView(
+                        note: note,
+                        snippet: notebook.snippet(for: note),
+                        folderName: folderSelection == .allNotes ? notebook.folderName(for: note) : nil
+                    )
+                    .tag(note.id)
                     .contextMenu {
-                        Button("Delete note", systemImage: "trash", role: .destructive) {
-                            delete(note)
+                        Button {
+                            notebook.setPinned(!note.isPinned, for: note.id)
+                        } label: {
+                            Label(
+                                note.isPinned ? "Unpin Note" : "Pin Note",
+                                systemImage: note.isPinned ? "pin.slash" : "pin"
+                            )
                         }
+                        Button(role: .destructive) {
+                            notebook.deleteNote(note.id)
+                        } label: {
+                            Label("Delete Note", systemImage: "trash")
+                        }
+                    }
+                    .swipeActions(edge: .leading, allowsFullSwipe: true) {
+                        Button {
+                            notebook.setPinned(!note.isPinned, for: note.id)
+                        } label: {
+                            Label(
+                                note.isPinned ? "Unpin" : "Pin",
+                                systemImage: note.isPinned ? "pin.slash" : "pin"
+                            )
+                        }
+                        .tint(.orange)
                     }
                 }
                 .onDelete(perform: deleteNotes)
@@ -99,66 +185,253 @@ struct NotebookView: View {
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .background(Color(uiColor: .secondarySystemGroupedBackground))
-        .navigationDestination(for: UUID.self) { id in
-            NoteDetailView(noteID: id)
+    }
+
+    @ViewBuilder
+    private var detailColumn: some View {
+        if let selectedNoteID, let note = notebook.note(id: selectedNoteID) {
+            if folderSelection == .trash, note.deletedAt != nil {
+                DeletedNoteDetailView(note: note)
+            } else {
+                NoteDetailView(noteID: selectedNoteID)
+                    .id(selectedNoteID)
+            }
+        } else {
+            ContentUnavailableView(
+                "Choose a Note",
+                systemImage: "note.text",
+                description: Text("Select a note or create a new one.")
+            )
         }
     }
+
+    // MARK: - Toolbar
+
+    private var folderMenu: some View {
+        Menu {
+            Button {
+                presentNewFolder()
+            } label: {
+                Label("New Folder", systemImage: "folder.badge.plus")
+            }
+            Button {
+                if let selectedFolder {
+                    presentRenameFolder(selectedFolder)
+                }
+            } label: {
+                Label("Rename Folder", systemImage: "pencil")
+            }
+            .disabled(selectedFolder == nil)
+            Button(role: .destructive) {
+                if let selectedFolder {
+                    presentDeleteFolderConfirmation(selectedFolder)
+                }
+            } label: {
+                Label("Delete Folder", systemImage: "trash")
+            }
+            .disabled(selectedFolder == nil)
+        } label: {
+            Label("Folder options", systemImage: "ellipsis.circle")
+        }
+    }
+
+    // MARK: - Derived state
+
+    private var listedNotes: [Note] {
+        switch folderSelection {
+        case .allNotes:
+            return notebook.search(searchText, in: nil)
+        case .folder(let id):
+            return notebook.search(searchText, in: id)
+        case .trash:
+            return notebook.trashedNotes(matching: searchText)
+        }
+    }
+
+    private var folderTitle: String {
+        switch folderSelection {
+        case .allNotes:
+            return "All Notes"
+        case .folder(let id):
+            return notebook.folders.first { $0.id == id }?.name ?? "Notes"
+        case .trash:
+            return "Recently Deleted"
+        }
+    }
+
+    private var selectedFolder: NoteFolder? {
+        guard case .folder(let id) = folderSelection else { return nil }
+        return notebook.folders.first { $0.id == id }
+    }
+
+    // MARK: - Actions
 
     private func createNote() {
-        let id = notebook.createNote()
-        selection = id
-        searchText = ""
-        columnVisibility = .all
-    }
-
-    private func delete(_ note: Note) {
-        notebook.deleteNote(note.id)
-        if selection == note.id {
-            selection = filteredNotes.first(where: { $0.id != note.id })?.id
+        let folderID: UUID?
+        if case .folder(let id) = folderSelection {
+            folderID = id
+        } else {
+            folderID = nil
         }
+
+        let id = notebook.createNote(in: folderID)
+        if folderSelection == .trash {
+            folderSelection = .allNotes
+        }
+        searchText = ""
+        selectedNoteID = id
     }
 
     private func deleteNotes(at offsets: IndexSet) {
-        let ids = offsets.map { filteredNotes[$0].id }
-        for id in ids { notebook.deleteNote(id) }
-        if let selection, ids.contains(selection) {
-            self.selection = filteredNotes.first?.id
+        let ids = offsets.map { listedNotes[$0].id }
+        for id in ids {
+            notebook.deleteNote(id)
+        }
+    }
+
+    private func presentNewFolder() {
+        folderNameDraft = ""
+        folderSheet = .newFolder
+    }
+
+    private func presentRenameFolder(_ folder: NoteFolder) {
+        folderNameDraft = folder.name
+        folderSheet = .renameFolder(folder)
+    }
+
+    private func presentDeleteFolderConfirmation(_ folder: NoteFolder) {
+        folderPendingDeletion = folder
+        showingDeleteFolderConfirmation = true
+    }
+
+    private func commit(_ sheet: FolderSheet) {
+        switch sheet {
+        case .newFolder:
+            if let id = notebook.createFolder(named: folderNameDraft) {
+                folderSelection = .folder(id)
+            }
+        case .renameFolder(let folder):
+            notebook.renameFolder(folder.id, to: folderNameDraft)
+        }
+        folderNameDraft = ""
+        folderSheet = nil
+    }
+
+    private func deleteFolder() {
+        guard let folder = folderPendingDeletion else { return }
+        notebook.deleteFolder(folder.id)
+        if folderSelection == .folder(folder.id) {
+            folderSelection = .allNotes
+        }
+        folderPendingDeletion = nil
+    }
+}
+
+// MARK: - Folder sheet
+
+private enum FolderSheet: Identifiable {
+    case newFolder
+    case renameFolder(NoteFolder)
+
+    var id: String {
+        switch self {
+        case .newFolder:
+            return "new-folder"
+        case .renameFolder(let folder):
+            return folder.id.uuidString
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .newFolder:
+            return "New Folder"
+        case .renameFolder:
+            return "Rename Folder"
+        }
+    }
+
+    var message: String {
+        switch self {
+        case .newFolder:
+            return "Enter a name for the new folder."
+        case .renameFolder:
+            return "Enter a new name for this folder."
+        }
+    }
+
+    var actionTitle: String {
+        switch self {
+        case .newFolder:
+            return "Create"
+        case .renameFolder:
+            return "Rename"
         }
     }
 }
 
-private struct NoteRow: View {
+// MARK: - Deleted note preview
+
+/// A read-only view of a note in the trash. Editing is reserved for notes
+/// that have been restored, so this deliberately does not reuse the editor.
+private struct DeletedNoteDetailView: View {
     let note: Note
 
-    private var preview: String {
-        note.body.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
     var body: some View {
-        VStack(alignment: .leading, spacing: 7) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(note.title.isEmpty ? "Untitled note" : note.title)
-                    .font(.headline)
-                    .lineLimit(1)
-                Spacer(minLength: 4)
-                Text(note.updatedAt, style: .date)
-                    .font(.caption2)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                Text(note.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                     ? "New Note"
+                     : note.title)
+                    .font(.system(.largeTitle, design: .serif, weight: .semibold))
+
+                if let deletedAt = note.deletedAt {
+                    Label(NoteDateText.trashDate(for: deletedAt), systemImage: "trash")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+
+                if !note.body.isEmpty {
+                    Text(note.body)
+                        .font(.system(.body, design: .serif))
+                        .lineSpacing(5)
+                }
+
+                if !note.checklist.isEmpty {
+                    VStack(alignment: .leading, spacing: 8) {
+                        ForEach(note.checklist) { item in
+                            Label {
+                                Text(item.text.isEmpty ? "Checklist item" : item.text)
+                                    .strikethrough(item.isChecked)
+                            } icon: {
+                                Image(systemName: item.isChecked ? "checkmark.circle.fill" : "circle")
+                            }
+                            .foregroundStyle(item.isChecked ? Color.secondary : Color.primary)
+                        }
+                    }
+                }
+
+                if !note.attachments.isEmpty {
+                    Label(
+                        "\(note.attachments.count) attachment\(note.attachments.count == 1 ? "" : "s")",
+                        systemImage: "paperclip"
+                    )
+                    .font(.footnote)
                     .foregroundStyle(.secondary)
-                    .lineLimit(1)
+                }
+
+                if note.drawingData != nil {
+                    Label("Sketch", systemImage: "scribble")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
             }
-            if !preview.isEmpty {
-                Text(preview)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
-            }
-            if note.drawingData != nil {
-                Label("Sketch", systemImage: "scribble")
-                    .font(.caption2.weight(.medium))
-                    .foregroundStyle(Color.accentColor)
-            }
+            .frame(maxWidth: 760, alignment: .leading)
+            .padding(28)
+            .frame(maxWidth: .infinity, alignment: .topLeading)
         }
-        .padding(.vertical, 9)
-        .accessibilityElement(children: .combine)
+        .background(Color(uiColor: .systemGroupedBackground))
+        .navigationTitle("Deleted Note")
+        .navigationBarTitleDisplayMode(.inline)
     }
 }
