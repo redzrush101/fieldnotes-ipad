@@ -16,6 +16,9 @@ struct InkCanvas: View {
     @State private var recognitionData: Data?
     @State private var smartScriptRequest: SmartScriptRequest?
     @State private var canvasController = InkCanvasController()
+    /// The quick-action palette stays hidden until the person chooses to
+    /// draw, so a text note is not covered by ink controls.
+    @State private var showsInkTools = false
 
     init(
         noteID: UUID,
@@ -39,9 +42,11 @@ struct InkCanvas: View {
         .background(Color.clear)
         .accessibilityLabel("Drawing canvas")
         .overlay(alignment: .bottomLeading) {
-            floatingToolbar
-                .padding(.leading, 14)
-                .padding(.bottom, 14)
+            if showsInkTools {
+                floatingToolbar
+                    .padding(.leading, 14)
+                    .padding(.bottom, 14)
+            }
         }
         .overlay(alignment: .topTrailing) {
             secondaryControls
@@ -201,15 +206,18 @@ struct InkCanvas: View {
             }
 
             Button {
-                toolPickerRequest = UUID()
+                showsInkTools.toggle()
+                if showsInkTools {
+                    toolPickerRequest = UUID()
+                }
             } label: {
-                Image(systemName: "pencil.tip.crop.circle")
+                Image(systemName: showsInkTools ? "pencil.tip.crop.circle.fill" : "pencil.tip.crop.circle")
                     .font(.system(size: 15, weight: .medium))
                     .frame(width: 36, height: 32)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("Drawing tools")
+            .accessibilityLabel(showsInkTools ? "Hide drawing tools" : "Show drawing tools")
         }
         .padding(.horizontal, 4)
         .padding(.vertical, 4)

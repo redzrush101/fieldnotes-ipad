@@ -73,6 +73,11 @@ struct NotebookView: View {
             if selectedNoteID == nil {
                 selectedNoteID = listedNotes.first?.id
             }
+            // A narrow iPad (portrait, iPad mini) cannot show three usable
+            // columns at once, so collapse to list + detail like Notes.
+            if UIScreen.main.bounds.width < 900 {
+                columnVisibility = .doubleColumn
+            }
         }
         .onChange(of: folderSelection) { _, _ in
             searchText = ""
@@ -183,6 +188,7 @@ struct NotebookView: View {
                 Text(folderTitle)
                     .font(.largeTitle.bold())
                     .lineLimit(1)
+                    .minimumScaleFactor(0.65)
                 Text(noteCountText)
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
@@ -194,7 +200,11 @@ struct NotebookView: View {
         .padding(.horizontal, 20)
         .padding(.top, 4)
         .padding(.bottom, 10)
-        .background(Color(uiColor: .systemBackground))
+        .background(
+            folderSelection != .trash && notesLayout == .gallery
+                ? Color(uiColor: .systemGroupedBackground)
+                : Color(uiColor: .systemBackground)
+        )
     }
 
     private var searchField: some View {
@@ -837,6 +847,8 @@ private struct NoteCardView: View {
 /// that have been restored, so this deliberately does not reuse the editor.
 private struct DeletedNoteDetailView: View {
     let note: Note
+    @Environment(NotebookStore.self) private var notebook
+    @State private var confirmingPermanentDelete = false
 
     var body: some View {
         ScrollView {
@@ -892,7 +904,33 @@ private struct DeletedNoteDetailView: View {
             .frame(maxWidth: .infinity, alignment: .topLeading)
         }
         .background(Color(uiColor: .systemBackground))
-        .navigationTitle("Deleted Note")
+        .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItemGroup(placement: .primaryAction) {
+                Button {
+                    notebook.restoreNote(note.id)
+                } label: {
+                    Label("Recover", systemImage: "arrow.uturn.backward")
+                }
+                Button(role: .destructive) {
+                    confirmingPermanentDelete = true
+                } label: {
+                    Label("Delete Now", systemImage: "trash.slash")
+                }
+            }
+        }
+        .confirmationDialog(
+            "Delete this note permanently?",
+            isPresented: $confirmingPermanentDelete,
+            titleVisibility: .visible
+        ) {
+            Button("Delete Note", role: .destructive) {
+                notebook.permanentlyDeleteNote(note.id)
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("This cannot be undone.")
+        }
     }
 }

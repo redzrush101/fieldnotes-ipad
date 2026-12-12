@@ -121,7 +121,8 @@ enum NoteDateText {
         calendar: Calendar = .current
     ) -> String {
         if calendar.isDateInToday(date) {
-            return "Today \(date.formatted(date: .omitted, time: .shortened))"
+            // Notes shows just the time for today's notes.
+            return date.formatted(date: .omitted, time: .shortened)
         }
         if calendar.isDateInYesterday(date) {
             return "Yesterday"
