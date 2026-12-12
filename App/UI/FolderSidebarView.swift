@@ -157,11 +157,13 @@ struct FolderSidebarView: View {
             HStack(spacing: 8) {
                 Text(title)
                     .lineLimit(1)
+                    .layoutPriority(1)
                 Spacer(minLength: 4)
                 Text("\(count)")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .monospacedDigit()
+                    .fixedSize()
             }
         } icon: {
             Image(systemName: systemImage)

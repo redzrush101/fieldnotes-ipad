@@ -230,7 +230,7 @@ struct SmartScriptSheet: View {
             }
             .buttonStyle(.bordered)
             .controlSize(.large)
-            .tint(.accentColor)
+            .tint(.primary)
 
             if matchFeedback == .matched {
                 Text("Style updated from the ink on this note.")
@@ -264,6 +264,7 @@ struct SmartScriptSheet: View {
                 dismiss()
             }
             .font(.body)
+            .foregroundStyle(.primary)
 
             Spacer(minLength: 0)
 
@@ -285,6 +286,12 @@ struct SmartScriptSheet: View {
         .padding(.horizontal, 20)
         .padding(.vertical, 10)
         .background(.regularMaterial)
+        .overlay(alignment: .top) {
+            Rectangle()
+                .fill(Color.primary.opacity(0.08))
+                .frame(height: 0.5)
+                .allowsHitTesting(false)
+        }
     }
 
     // MARK: - Actions

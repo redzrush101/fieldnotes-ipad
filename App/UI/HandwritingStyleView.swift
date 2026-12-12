@@ -25,7 +25,7 @@ struct HandwritingStyleView: View {
                         .font(.system(.subheadline, design: .default, weight: .medium))
                 }
                 .buttonStyle(.plain)
-                .foregroundStyle(style == .default ? Color.secondary : Color.accentColor)
+                .foregroundStyle(style == .default ? Color.secondary : Color.primary)
                 .disabled(style == .default)
                 .accessibilityLabel("Reset handwriting style")
                 .accessibilityHint("Restores the default handwriting style")
@@ -34,7 +34,7 @@ struct HandwritingStyleView: View {
             slider(
                 "Slant",
                 value: $style.slant,
-                in: -0.6...1.0,
+                in: -0.6...0.8,
                 readout: String(format: "%.2f rad", Double(style.slant))
             )
             slider(
@@ -77,7 +77,9 @@ struct HandwritingStyleView: View {
                 Spacer(minLength: 8)
                 Text(readout)
                     .font(.system(.caption, design: .monospaced))
+                    .monospacedDigit()
                     .foregroundStyle(.secondary)
+                    .frame(minWidth: 64, alignment: .trailing)
             }
 
             Slider(value: value, in: range)

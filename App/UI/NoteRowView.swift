@@ -6,6 +6,8 @@ struct NoteRowView: View {
     let note: Note
     let snippet: String
     var folderName: String?
+    /// Locked notes keep their title but never show content in the list.
+    var isLocked: Bool = false
 
     private var displayTitle: String {
         let trimmed = note.title.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -28,14 +30,23 @@ struct NoteRowView: View {
             }
 
             HStack(spacing: 6) {
-                Text(NoteDateText.listDate(for: note.updatedAt))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .fixedSize()
-                if !snippet.isEmpty {
-                    Text(snippet)
+                if isLocked {
+                    Image(systemName: "lock.fill")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                    Text("Locked Note")
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
+                } else {
+                    Text(NoteDateText.listDate(for: note.updatedAt))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .fixedSize()
+                    if !snippet.isEmpty {
+                        Text(snippet)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
                 }
             }
             .font(.subheadline)
@@ -47,7 +58,7 @@ struct NoteRowView: View {
                     .lineLimit(1)
             }
 
-            if !note.tags.isEmpty {
+            if !isLocked && !note.tags.isEmpty {
                 HStack(spacing: 5) {
                     ForEach(Array(note.tags.prefix(3).enumerated()), id: \.offset) { _, tag in
                         Text("#\(tag)")

@@ -57,8 +57,17 @@ struct MarkupView: View {
                     ProgressView("Opening attachment…")
                 }
             }
+            .navigationTitle("Markup")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") {
+                        canvasController.hideToolPicker()
+                        dismiss()
+                    }
+                    .foregroundStyle(.primary)
+                    .accessibilityLabel("Cancel")
+                }
                 ToolbarItem(placement: .confirmationAction) {
                     Button {
                         saveMarkup()
@@ -416,10 +425,6 @@ private final class MarkupCanvasController {
 
     func currentCanvasSize() -> CGSize? {
         canvas?.bounds.size
-    }
-
-    func setTool(_ tool: PKTool) {
-        canvas?.tool = tool
     }
 
     func showToolPicker() {

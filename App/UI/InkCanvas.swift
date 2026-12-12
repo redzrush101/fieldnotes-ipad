@@ -13,6 +13,7 @@ struct InkCanvas: View {
 
     @State private var toolPickerRequest: UUID?
     @State private var recognizesInk = false
+    @State private var recognitionData: Data?
     @State private var smartScriptRequest: SmartScriptRequest?
     @State private var canvasController = InkCanvasController()
 
@@ -36,6 +37,7 @@ struct InkCanvas: View {
         )
         .frame(maxWidth: .infinity, minHeight: 360)
         .background(Color.clear)
+        .accessibilityLabel("Drawing canvas")
         .overlay(alignment: .bottomLeading) {
             floatingToolbar
                 .padding(.leading, 14)
@@ -45,10 +47,20 @@ struct InkCanvas: View {
             secondaryControls
                 .padding(12)
         }
-        .accessibilityLabel("Drawing canvas")
         .sheet(isPresented: $recognizesInk) {
-            if let drawingData {
-                InkRecognitionSheet(drawingData: drawingData)
+            if let recognitionData {
+                InkRecognitionSheet(drawingData: recognitionData)
+            }
+        }
+        .sheet(item: $smartScriptRequest) { request in
+            SmartScriptSheet(
+                drawing: request.drawing,
+                writingWidth: request.writingWidth
+            ) { strokes in
+                // The sheet is the only insertion path, and it hands
+                // strokes back exactly once. Nothing is written to the
+                // canvas while the sheet is still open.
+                canvasController.insert(strokes)
             }
         }
     }
@@ -95,17 +107,6 @@ struct InkCanvas: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Smart Script")
-            .sheet(item: $smartScriptRequest) { request in
-                SmartScriptSheet(
-                    drawing: request.drawing,
-                    writingWidth: request.writingWidth
-                ) { strokes in
-                    // The sheet is the only insertion path, and it hands
-                    // strokes back exactly once. Nothing is written to the
-                    // canvas while the sheet is still open.
-                    canvasController.insert(strokes)
-                }
-            }
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 6)
@@ -141,9 +142,9 @@ struct InkCanvas: View {
             Image(systemName: systemImage)
                 .font(.system(size: 16, weight: .medium))
                 .frame(width: 36, height: 32)
-                .foregroundStyle(isSelected ? Color.accentColor : Color.primary)
+                .foregroundStyle(isSelected ? Color.black : Color.primary)
                 .background(
-                    isSelected ? Color.accentColor.opacity(0.16) : Color.clear,
+                    isSelected ? Color.yellow : Color.clear,
                     in: Capsule()
                 )
                 .contentShape(Rectangle())
@@ -185,19 +186,15 @@ struct InkCanvas: View {
     /// them separate leaves the pill compact while preserving recognition and
     /// access to the full system tool picker.
     private var secondaryControls: some View {
-        VStack(spacing: 8) {
+        VStack(spacing: 2) {
             if drawingData != nil {
                 Button {
-                    recognizesInk = true
+                    openRecognition()
                 } label: {
                     Image(systemName: "text.viewfinder")
                         .font(.system(size: 15, weight: .medium))
-                        .frame(width: 34, height: 34)
-                        .background(.regularMaterial, in: Circle())
-                        .overlay {
-                            Circle()
-                                .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
-                        }
+                        .frame(width: 36, height: 32)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Recognize handwriting")
@@ -208,15 +205,32 @@ struct InkCanvas: View {
             } label: {
                 Image(systemName: "pencil.tip.crop.circle")
                     .font(.system(size: 15, weight: .medium))
-                    .frame(width: 34, height: 34)
-                    .background(.regularMaterial, in: Circle())
-                    .overlay {
-                        Circle()
-                            .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
-                    }
+                    .frame(width: 36, height: 32)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Drawing tools")
+        }
+        .padding(.horizontal, 4)
+        .padding(.vertical, 4)
+        .background(.regularMaterial, in: Capsule())
+        .overlay {
+            Capsule()
+                .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
+                .allowsHitTesting(false)
+        }
+        .shadow(color: .black.opacity(0.14), radius: 10, y: 4)
+    }
+
+    /// Captures the live drawing at the moment recognition is requested, so
+    /// ink that has not been persisted yet is still transcribed.
+    private func openRecognition() {
+        if let live = canvasController.currentDrawing(), !live.strokes.isEmpty {
+            recognitionData = live.dataRepresentation()
+            recognizesInk = true
+        } else if let drawingData {
+            recognitionData = drawingData
+            recognizesInk = true
         }
     }
 
@@ -597,6 +611,7 @@ private struct PencilCanvasRepresentable: UIViewRepresentable {
         }
 
         func canvasViewDidEndUsingTool(_ canvasView: PKCanvasView) {
+            controller.syncToolFromCanvas()
             controller.refreshUndoState()
         }
     }

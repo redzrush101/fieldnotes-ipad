@@ -18,6 +18,11 @@ struct NotebookView: View {
     /// Lets a demo/preview pin the layout without overwriting the person's
     /// real layout preference in UserDefaults.
     @State private var layoutOverride: NotesLayout?
+    /// Keychain reads are cached here: the list only needs to know which
+    /// notes are locked, and re-reading every lock on each render would be
+    /// needlessly expensive.
+    @State private var lockController = NoteLockController()
+    @State private var lockedNoteIDs: Set<UUID> = []
 
     @AppStorage("notesSortOrder") private var sortOrder: SortOrder = .dateEdited
     @AppStorage("notesLayout") private var storedLayout: NotesLayout = .list
@@ -71,6 +76,13 @@ struct NotebookView: View {
         }
         .onChange(of: folderSelection) { _, _ in
             searchText = ""
+            refreshLockedNoteIDs()
+        }
+        .onChange(of: selectedNoteID) { _, _ in
+            refreshLockedNoteIDs()
+        }
+        .task {
+            refreshLockedNoteIDs()
         }
         .onChange(of: listedNotes.map(\.id)) { _, ids in
             if let selectedNoteID, ids.contains(selectedNoteID) { return }
@@ -263,12 +275,23 @@ struct NotebookView: View {
             .textCase(nil)
     }
 
+    /// Caches which notes have a lock so rows can hide their preview without
+    /// touching the Keychain on every render.
+    private func refreshLockedNoteIDs() {
+        lockedNoteIDs = Set(
+            notebook.notes
+                .filter { lockController.isLocked($0.id) }
+                .map(\.id)
+        )
+    }
+
     @ViewBuilder
     private func noteRow(_ note: Note) -> some View {
         NoteRowView(
             note: note,
             snippet: notebook.snippet(for: note),
-            folderName: folderSelection == .allNotes ? notebook.folderName(for: note) : nil
+            folderName: folderSelection == .allNotes ? notebook.folderName(for: note) : nil,
+            isLocked: lockedNoteIDs.contains(note.id)
         )
         .tag(note.id)
         .contextMenu {
@@ -308,7 +331,8 @@ struct NotebookView: View {
                                     folderName: folderSelection == .allNotes
                                         ? notebook.folderName(for: note)
                                         : nil,
-                                    isSelected: selectedNoteID == note.id
+                                    isSelected: selectedNoteID == note.id,
+                                    isLocked: lockedNoteIDs.contains(note.id)
                                 )
                             }
                             .buttonStyle(.plain)
@@ -718,6 +742,7 @@ private struct NoteCardView: View {
     let snippet: String
     var folderName: String?
     let isSelected: Bool
+    var isLocked: Bool = false
 
     private var displayTitle: String {
         let trimmed = note.title.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -739,7 +764,15 @@ private struct NoteCardView: View {
                 }
             }
 
-            if !snippet.isEmpty {
+            if isLocked {
+                HStack(spacing: 5) {
+                    Image(systemName: "lock.fill")
+                        .font(.caption2)
+                    Text("Locked Note")
+                        .font(.subheadline)
+                }
+                .foregroundStyle(.secondary)
+            } else if !snippet.isEmpty {
                 Text(snippet)
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
@@ -755,7 +788,7 @@ private struct NoteCardView: View {
                     .lineLimit(1)
             }
 
-            if !note.tags.isEmpty {
+            if !isLocked && !note.tags.isEmpty {
                 HStack(spacing: 4) {
                     ForEach(Array(note.tags.prefix(2).enumerated()), id: \.offset) { _, tag in
                         Text("#\(tag)")
