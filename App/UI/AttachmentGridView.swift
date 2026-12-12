@@ -28,7 +28,7 @@ struct AttachmentGridView: View {
         notebook.note(id: noteID)?.attachments ?? []
     }
 
-    private let columns = [GridItem(.adaptive(minimum: 118, maximum: 180), spacing: 12)]
+    private let columns = [GridItem(.adaptive(minimum: 108, maximum: 144), spacing: 12)]
 
     init(noteID: UUID, insertionRequest: Binding<AttachmentInsertionRequest?>) {
         self.noteID = noteID
@@ -36,33 +36,21 @@ struct AttachmentGridView: View {
     }
 
     var body: some View {
-        NoteSectionCard(title: "Attachments", systemImage: "paperclip") {
-            HStack(spacing: 8) {
-                PhotosPicker(selection: $photoItem, matching: .images) {
-                    Label("Photo", systemImage: "photo")
-                }
-                .buttonStyle(.bordered)
-
-                Button {
-                    fileImporterPresented = true
-                } label: {
-                    Label("File", systemImage: "doc")
-                }
-                .buttonStyle(.bordered)
-                Spacer()
-            }
-
+        VStack(alignment: .leading, spacing: 12) {
             if attachments.isEmpty {
                 Text("No attachments yet.")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             } else {
-                LazyVGrid(columns: columns, alignment: .leading, spacing: 12) {
+                LazyVGrid(columns: columns, alignment: .leading, spacing: 14) {
                     ForEach(attachments) { attachment in
                         cell(for: attachment)
                     }
                 }
+                Divider()
             }
+
+            insertButtons
         }
         .photosPicker(isPresented: $photoPickerPresented, selection: $photoItem, matching: .images)
         .fileImporter(
@@ -120,20 +108,53 @@ struct AttachmentGridView: View {
         }
     }
 
+    private var insertButtons: some View {
+        HStack(spacing: 18) {
+            PhotosPicker(selection: $photoItem, matching: .images) {
+                Image(systemName: "photo")
+                    .font(.system(size: 18, weight: .regular))
+                    .foregroundStyle(Color(uiColor: .systemYellow))
+                    .frame(width: 32, height: 32)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Insert photo")
+
+            Button {
+                fileImporterPresented = true
+            } label: {
+                Image(systemName: "doc")
+                    .font(.system(size: 18, weight: .regular))
+                    .foregroundStyle(Color(uiColor: .systemYellow))
+                    .frame(width: 32, height: 32)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Insert file")
+
+            Spacer(minLength: 0)
+        }
+    }
+
     private func cell(for attachment: NoteAttachment) -> some View {
         let url = notebook.attachmentURL(attachment.id, in: noteID)
         return VStack(alignment: .leading, spacing: 6) {
-            thumbnail(for: attachment, url: url)
-                .frame(maxWidth: .infinity)
-                .frame(height: 86)
-                .background(Color(uiColor: .tertiarySystemFill))
-                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            ZStack {
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(Color(uiColor: .tertiarySystemFill))
+                thumbnail(for: attachment, url: url)
+            }
+            .frame(height: 116)
+            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay(alignment: .bottomLeading) {
+                typeBadge(for: attachment)
+            }
 
             Text(attachment.filename)
                 .font(.caption)
                 .lineLimit(1)
                 .truncationMode(.middle)
-                .foregroundStyle(.primary)
+                .foregroundStyle(.secondary)
         }
         .contentShape(Rectangle())
         .onTapGesture {
@@ -141,23 +162,13 @@ struct AttachmentGridView: View {
                 preview = AttachmentPreview(url: url)
             }
         }
-        .overlay(alignment: .topTrailing) {
-            Button {
-                notebook.removeAttachment(attachment.id, from: noteID)
-            } label: {
-                Image(systemName: "xmark.circle.fill")
-                    .font(.title3)
-                    .symbolRenderingMode(.palette)
-                    .foregroundStyle(.white, .black.opacity(0.55))
-            }
-            .buttonStyle(.plain)
-            .padding(5)
-            .accessibilityLabel("Remove \(attachment.filename)")
-        }
         .contextMenu {
-            if url != nil {
+            if let url {
                 Button("Preview", systemImage: "eye") {
-                    if let url { preview = AttachmentPreview(url: url) }
+                    preview = AttachmentPreview(url: url)
+                }
+                ShareLink(item: url) {
+                    Label("Share", systemImage: "square.and.arrow.up")
                 }
             }
             Button("Remove", systemImage: "trash", role: .destructive) {
@@ -182,13 +193,24 @@ struct AttachmentGridView: View {
             Image(uiImage: image)
                 .resizable()
                 .scaledToFill()
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .clipped()
         } else {
             Image(systemName: iconName(for: attachment))
-                .font(.system(size: 30))
+                .font(.system(size: 34, weight: .regular))
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+    }
+
+    private func typeBadge(for attachment: NoteAttachment) -> some View {
+        Image(systemName: iconName(for: attachment))
+            .font(.system(size: 11, weight: .semibold))
+            .foregroundStyle(.white)
+            .frame(width: 24, height: 24)
+            .background(.black.opacity(0.55), in: Circle())
+            .padding(7)
+            .accessibilityHidden(true)
     }
 
     private func iconName(for attachment: NoteAttachment) -> String {

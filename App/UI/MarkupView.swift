@@ -4,9 +4,9 @@ import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 
-/// Opens an image or PDF attachment in a PencilKit markup canvas with a system
-/// tool picker plus color/width controls, then saves the flattened result as a
-/// new attachment on the same note.
+/// Opens an image or PDF attachment in a PencilKit markup canvas. The system
+/// tool picker floats over the attachment, and the plain navigation bar saves
+/// the flattened result as a new attachment on the same note.
 struct MarkupView: View {
     @Environment(NotebookStore.self) private var notebook
     @Environment(\.dismiss) private var dismiss
@@ -21,9 +21,6 @@ struct MarkupView: View {
     @State private var pageDrawings: [Int: PKDrawing] = [:]
     @State private var pageCanvasSizes: [Int: CGSize] = [:]
     @State private var canvasController = MarkupCanvasController()
-    @State private var tool: MarkupTool = .pen
-    @State private var inkColor: UIColor = .black
-    @State private var lineWidth: CGFloat = 3
     @State private var loadError: String?
     @State private var saveError: String?
     @State private var didLoad = false
@@ -60,15 +57,23 @@ struct MarkupView: View {
                     ProgressView("Opening attachment…")
                 }
             }
-            .navigationTitle("Markup")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Close") { dismiss() }
-                }
-                ToolbarItem(placement: .primaryAction) {
-                    Button("Save Markup") { saveMarkup() }
-                        .disabled(baseImage == nil || isSaving)
+                ToolbarItem(placement: .confirmationAction) {
+                    Button {
+                        saveMarkup()
+                    } label: {
+                        Text("Done")
+                            .font(.system(.body, design: .default, weight: .semibold))
+                            .foregroundStyle(.black)
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 6)
+                            .background(Color.yellow, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(baseImage == nil || isSaving)
+                    .opacity(baseImage == nil || isSaving ? 0.45 : 1)
+                    .accessibilityLabel("Done")
                 }
             }
             .onAppear { load() }
@@ -109,10 +114,26 @@ struct MarkupView: View {
                     .strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
                     .allowsHitTesting(false)
             }
+            .overlay(alignment: .bottomTrailing) {
+                Button {
+                    canvasController.showToolPicker()
+                } label: {
+                    Image(systemName: "pencil.tip.crop.circle")
+                        .font(.system(size: 17, weight: .medium))
+                        .frame(width: 38, height: 38)
+                        .background(.regularMaterial, in: Circle())
+                        .overlay {
+                            Circle()
+                                .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
+                        }
+                }
+                .buttonStyle(.plain)
+                .padding(12)
+                .accessibilityLabel("Drawing tools")
+            }
             .padding(.horizontal, 16)
             .accessibilityLabel("Markup canvas")
 
-            toolControls
             Spacer(minLength: 0)
         }
     }
@@ -137,64 +158,6 @@ struct MarkupView: View {
             .disabled(pageIndex >= pageCount - 1)
         }
         .buttonStyle(.bordered)
-    }
-
-    private var toolControls: some View {
-        VStack(spacing: 10) {
-            Picker("Tool", selection: $tool) {
-                ForEach(MarkupTool.allCases) { tool in
-                    Text(tool.title).tag(tool)
-                }
-            }
-            .pickerStyle(.segmented)
-            .padding(.horizontal, 16)
-            .onChange(of: tool) { _, _ in applyTool() }
-
-            HStack(spacing: 12) {
-                ForEach(Array(MarkupPalette.colors.enumerated()), id: \.offset) { _, color in
-                    Button {
-                        inkColor = color
-                        applyTool()
-                    } label: {
-                        Circle()
-                            .fill(Color(uiColor: color))
-                            .frame(width: 24, height: 24)
-                            .overlay {
-                                Circle().strokeBorder(
-                                    inkColor.isEqual(color)
-                                        ? Color.accentColor
-                                        : Color.primary.opacity(0.15),
-                                    lineWidth: inkColor.isEqual(color) ? 3 : 1
-                                )
-                            }
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Ink color")
-                }
-
-                Spacer()
-
-                Button {
-                    canvasController.showToolPicker()
-                } label: {
-                    Label("Tools", systemImage: "pencil.tip.crop.circle")
-                }
-                .buttonStyle(.bordered)
-            }
-            .padding(.horizontal, 16)
-
-            HStack(spacing: 10) {
-                Image(systemName: "pencil.tip")
-                    .foregroundStyle(.secondary)
-                Slider(value: $lineWidth, in: 1...24)
-                    .onChange(of: lineWidth) { _, _ in applyTool() }
-                Text("\(Int(lineWidth)) pt")
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
-                    .frame(width: 42, alignment: .trailing)
-            }
-            .padding(.horizontal, 16)
-        }
     }
 
     // MARK: - Loading
@@ -231,10 +194,6 @@ struct MarkupView: View {
         pageIndex = index
         drawing = pageDrawings[index] ?? PKDrawing()
         baseImage = source.image(for: index)
-    }
-
-    private func applyTool() {
-        canvasController.setTool(tool.pkTool(color: inkColor, width: lineWidth))
     }
 
     // MARK: - Saving
@@ -435,46 +394,6 @@ private enum MarkupSource {
     }
 }
 
-// MARK: - Tools
-
-private enum MarkupTool: String, CaseIterable, Identifiable {
-    case pen
-    case marker
-    case eraser
-
-    var id: String { rawValue }
-
-    var title: String {
-        switch self {
-        case .pen: return "Pen"
-        case .marker: return "Marker"
-        case .eraser: return "Eraser"
-        }
-    }
-
-    func pkTool(color: UIColor, width: CGFloat) -> PKTool {
-        switch self {
-        case .pen:
-            return PKInkingTool(.pen, color: color, width: width)
-        case .marker:
-            return PKInkingTool(.marker, color: color, width: width)
-        case .eraser:
-            return PKEraserTool(.vector)
-        }
-    }
-}
-
-private enum MarkupPalette {
-    static let colors: [UIColor] = [
-        .black,
-        .systemRed,
-        .systemBlue,
-        .systemGreen,
-        .systemOrange,
-        .systemPurple
-    ]
-}
-
 // MARK: - Canvas bridge
 
 private final class MarkupCanvasController {
@@ -522,12 +441,23 @@ private final class MarkupCanvasController {
     }
 }
 
+private final class MarkupCanvasView: PKCanvasView {
+    var onDidMoveToWindow: (() -> Void)?
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window != nil {
+            onDidMoveToWindow?()
+        }
+    }
+}
+
 private struct MarkupCanvasRepresentable: UIViewRepresentable {
     @Binding var drawing: PKDrawing
     let controller: MarkupCanvasController
 
     func makeUIView(context: Context) -> PKCanvasView {
-        let canvas = PKCanvasView()
+        let canvas = MarkupCanvasView()
         canvas.delegate = context.coordinator
         canvas.backgroundColor = .clear
         canvas.isOpaque = false
@@ -540,6 +470,13 @@ private struct MarkupCanvasRepresentable: UIViewRepresentable {
         canvas.accessibilityLabel = "Markup drawing area"
         canvas.accessibilityHint = "Draw on the attachment with Apple Pencil or your finger."
         controller.attach(canvas)
+        canvas.onDidMoveToWindow = {
+            // Let the canvas finish joining the window before summoning the
+            // system tool picker, which floats over the attachment.
+            DispatchQueue.main.async {
+                controller.showToolPicker()
+            }
+        }
         return canvas
     }
 
@@ -554,6 +491,7 @@ private struct MarkupCanvasRepresentable: UIViewRepresentable {
     }
 
     static func dismantleUIView(_ canvas: PKCanvasView, coordinator: Coordinator) {
+        (canvas as? MarkupCanvasView)?.onDidMoveToWindow = nil
         coordinator.parent.controller.detach(canvas)
     }
 

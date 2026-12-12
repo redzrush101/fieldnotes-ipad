@@ -4,7 +4,7 @@
       "idiom": "universal",
       "color": {
         "color-space": "srgb",
-        "components": { "red": "0.098", "green": "0.420", "blue": "0.357", "alpha": "1.000" }
+        "components": { "red": "1.000", "green": "0.800", "blue": "0.000", "alpha": "1.000" }
       }
     },
     {
@@ -12,7 +12,7 @@
       "idiom": "universal",
       "color": {
         "color-space": "srgb",
-        "components": { "red": "0.424", "green": "0.784", "blue": "0.686", "alpha": "1.000" }
+        "components": { "red": "1.000", "green": "0.839", "blue": "0.039", "alpha": "1.000" }
       }
     }
   ],

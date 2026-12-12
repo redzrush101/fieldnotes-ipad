@@ -339,6 +339,8 @@ struct AudioRecorderView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
     @State private var engine = AudioRecorderEngine()
+    @State private var transcriber = TranscriptionController()
+    @State private var levels = Array(repeating: 0.05, count: 40)
 
     init(onFinish: @escaping (AudioRecordingResult) -> Void) {
         self.onFinish = onFinish
@@ -349,7 +351,7 @@ struct AudioRecorderView: View {
             content
                 .padding(24)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(Color(uiColor: .systemGroupedBackground))
+                .background(Color(uiColor: .systemBackground))
                 .navigationTitle("Audio Recording")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
@@ -359,15 +361,13 @@ struct AudioRecorderView: View {
                             dismiss()
                         }
                     }
-                    ToolbarItem(placement: .confirmationAction) {
-                        if engine.phase == .reviewing {
-                            Button("Save to note") { save() }
-                                .disabled(engine.result == nil)
-                        }
-                    }
                 }
                 .task { await engine.start() }
-                .onDisappear { engine.finish() }
+                .task(id: engine.phase) { await prepareTranscript() }
+                .onDisappear {
+                    transcriber.cancel()
+                    engine.finish()
+                }
         }
     }
 
@@ -393,6 +393,7 @@ struct AudioRecorderView: View {
             } actions: {
                 Button("Open Settings") { openSettings() }
                     .buttonStyle(.borderedProminent)
+                    .tint(Color(uiColor: .systemYellow))
                 Button("Try again") {
                     Task { await engine.retry() }
                 }
@@ -408,6 +409,7 @@ struct AudioRecorderView: View {
                     Task { await engine.retry() }
                 }
                 .buttonStyle(.borderedProminent)
+                .tint(Color(uiColor: .systemYellow))
                 Button("Cancel", role: .cancel) {
                     engine.discard()
                     dismiss()
@@ -425,41 +427,17 @@ struct AudioRecorderView: View {
             statusLabel
 
             Text(AudioRecordingFormatting.formattedDuration(engine.elapsed))
-                .font(.system(size: 56, weight: .semibold, design: .rounded))
+                .font(.system(size: 56, weight: .light))
                 .monospacedDigit()
                 .accessibilityLabel(
                     "Elapsed time \(AudioRecordingFormatting.formattedDuration(engine.elapsed))"
                 )
 
-            levelMeter
+            liveWaveform
 
-            HStack(spacing: 40) {
-                Button {
-                    if engine.phase == .recording {
-                        engine.pause()
-                    } else {
-                        engine.resume()
-                    }
-                } label: {
-                    Image(systemName: engine.phase == .recording ? "pause.fill" : "play.fill")
-                        .font(.system(size: 30))
-                        .frame(width: 72, height: 72)
-                        .background(.thinMaterial, in: Circle())
-                }
-                .accessibilityLabel(
-                    engine.phase == .recording ? "Pause recording" : "Resume recording"
-                )
-
-                Button {
-                    engine.stop()
-                } label: {
-                    Image(systemName: "stop.fill")
-                        .font(.system(size: 28))
-                        .foregroundStyle(.white)
-                        .frame(width: 72, height: 72)
-                        .background(Color.red, in: Circle())
-                }
-                .accessibilityLabel("Stop recording")
+            HStack(spacing: 44) {
+                pauseResumeButton
+                stopButton
             }
         }
     }
@@ -467,80 +445,113 @@ struct AudioRecorderView: View {
     private var statusLabel: some View {
         HStack(spacing: 8) {
             Circle()
-                .fill(engine.phase == .paused ? Color.orange : Color.red)
-                .frame(width: 10, height: 10)
+                .fill(engine.phase == .paused ? Color(uiColor: .systemOrange) : Color.red)
+                .frame(width: 9, height: 9)
             Text(engine.phase == .paused ? "Paused" : "Recording")
                 .font(.subheadline.weight(.medium))
                 .foregroundStyle(.secondary)
         }
     }
 
-    private var levelMeter: some View {
-        GeometryReader { proxy in
-            ZStack(alignment: .leading) {
-                Capsule()
-                    .fill(Color.secondary.opacity(0.15))
+    private var liveWaveform: some View {
+        HStack(alignment: .center, spacing: 3) {
+            ForEach(levels.indices, id: \.self) { index in
                 Capsule()
                     .fill(
-                        LinearGradient(
-                            colors: [.green, .yellow, .red],
-                            startPoint: .leading,
-                            endPoint: .trailing
-                        )
+                        Color(uiColor: .systemYellow)
+                            .opacity(0.45 + levels[index] * 0.55)
                     )
-                    .frame(width: max(6, proxy.size.width * engine.level))
-                    .animation(.linear(duration: 0.05), value: engine.level)
+                    .frame(width: 3, height: max(4, 8 + CGFloat(levels[index]) * 44))
             }
         }
-        .frame(height: 12)
+        .frame(maxWidth: .infinity)
+        .frame(height: 56)
+        .animation(.linear(duration: 0.06), value: levels)
+        .onChange(of: engine.level) { _, newLevel in
+            levels.removeFirst()
+            levels.append(min(1, max(0, newLevel)))
+        }
         .accessibilityElement()
         .accessibilityLabel("Input level")
         .accessibilityValue("\(Int(engine.level * 100)) percent")
     }
 
-    private var reviewContent: some View {
-        VStack(spacing: 24) {
-            Image(systemName: "waveform.circle.fill")
-                .font(.system(size: 54))
-                .foregroundStyle(.tint)
+    private var pauseResumeButton: some View {
+        Button {
+            if engine.phase == .recording {
+                engine.pause()
+            } else {
+                engine.resume()
+            }
+        } label: {
+            Image(systemName: engine.phase == .recording ? "pause.fill" : "play.fill")
+                .font(.system(size: 24, weight: .semibold))
+                .foregroundStyle(.primary)
+                .frame(width: 60, height: 60)
+                .background(Color(uiColor: .secondarySystemFill), in: Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(
+            engine.phase == .recording ? "Pause recording" : "Resume recording"
+        )
+    }
 
-            Text("Recorded \(AudioRecordingFormatting.formattedDuration(engine.recordedDuration))")
-                .font(.title3.weight(.semibold))
+    private var stopButton: some View {
+        Button {
+            engine.stop()
+        } label: {
+            ZStack {
+                Circle()
+                    .fill(Color.red)
+                RoundedRectangle(cornerRadius: 4, style: .continuous)
+                    .fill(.white)
+                    .frame(width: 26, height: 26)
+            }
+            .frame(width: 86, height: 86)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Stop recording")
+    }
+
+    private var reviewContent: some View {
+        VStack(spacing: 22) {
+            VStack(spacing: 4) {
+                Text("Recorded")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Text(AudioRecordingFormatting.formattedDuration(engine.recordedDuration))
+                    .font(.system(size: 48, weight: .light))
+                    .monospacedDigit()
+            }
 
             playbackControls
+            transcriptPreview
 
             if let playbackError = engine.playbackError {
                 Text(playbackError)
                     .font(.caption)
                     .foregroundStyle(.red)
+                    .multilineTextAlignment(.center)
             }
 
-            Button {
-                save()
-            } label: {
-                Label("Save to note", systemImage: "square.and.arrow.down")
-                    .frame(maxWidth: .infinity)
-            }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.large)
-            .disabled(engine.result == nil)
+            Spacer(minLength: 8)
+            insertButton
         }
     }
 
     private var playbackControls: some View {
-        VStack(spacing: 12) {
+        VStack(spacing: 10) {
             Button {
                 engine.togglePlayback()
             } label: {
                 Image(systemName: engine.isPlaying ? "pause.circle.fill" : "play.circle.fill")
-                    .font(.system(size: 44))
+                    .font(.system(size: 52))
+                    .foregroundStyle(Color(uiColor: .systemYellow))
             }
+            .buttonStyle(.plain)
             .accessibilityLabel(engine.isPlaying ? "Pause playback" : "Play recording")
 
-            ProgressView(
-                value: min(engine.playbackTime, max(engine.recordedDuration, 0)),
-                total: max(engine.recordedDuration, 0.01)
-            )
+            playbackProgress
 
             HStack {
                 Text(AudioRecordingFormatting.formattedDuration(engine.playbackTime))
@@ -549,6 +560,97 @@ struct AudioRecorderView: View {
             }
             .font(.caption.monospacedDigit())
             .foregroundStyle(.secondary)
+        }
+    }
+
+    private var playbackProgress: some View {
+        GeometryReader { proxy in
+            ZStack(alignment: .leading) {
+                Capsule()
+                    .fill(Color(uiColor: .secondarySystemFill))
+                Capsule()
+                    .fill(Color(uiColor: .systemYellow))
+                    .frame(width: proxy.size.width * playbackFraction)
+            }
+        }
+        .frame(height: 6)
+        .accessibilityElement()
+        .accessibilityLabel("Playback position")
+        .accessibilityValue("\(Int(playbackFraction * 100)) percent")
+    }
+
+    private var playbackFraction: CGFloat {
+        guard engine.recordedDuration > 0 else { return 0 }
+        return CGFloat(min(max(engine.playbackTime / engine.recordedDuration, 0), 1))
+    }
+
+    @ViewBuilder
+    private var transcriptPreview: some View {
+        let text = liveTranscript
+        if !text.isEmpty || transcriber.state.isBusy {
+            VStack(alignment: .leading, spacing: 8) {
+                Divider()
+
+                HStack(spacing: 8) {
+                    Image(systemName: "text.quote")
+                        .font(.caption)
+                        .foregroundStyle(Color(uiColor: .systemYellow))
+                    Text("Transcript")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    Spacer(minLength: 0)
+                    if transcriber.state.isBusy {
+                        ProgressView()
+                            .controlSize(.mini)
+                    }
+                }
+
+                Text(text.isEmpty ? "Transcribing…" : text)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(4)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .textSelection(.enabled)
+            }
+            .padding(.top, 2)
+        }
+    }
+
+    private var liveTranscript: String {
+        transcriber.partialTranscript.isEmpty
+            ? transcriber.finalTranscript
+            : transcriber.partialTranscript
+    }
+
+    private var insertButton: some View {
+        Button {
+            save()
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: "square.and.arrow.down")
+                Text("Insert into Note")
+            }
+            .font(.headline)
+            .foregroundStyle(.black)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 15)
+            .background(
+                Color(uiColor: .systemYellow),
+                in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+            )
+        }
+        .buttonStyle(.plain)
+        .disabled(engine.result == nil)
+        .opacity(engine.result == nil ? 0.4 : 1)
+    }
+
+    @MainActor
+    private func prepareTranscript() async {
+        guard engine.phase == .reviewing, let url = engine.recordedURL else { return }
+        do {
+            _ = try await transcriber.transcribe(url)
+        } catch {
+            // Transcription is optional; the recording can still be inserted.
         }
     }
 

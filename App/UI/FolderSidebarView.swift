@@ -3,7 +3,8 @@ import SwiftUI
 /// The folder column of the split view. Folders form a tree: rows with
 /// children can be expanded, and indentation shows depth. Each folder shows a
 /// count that includes its subfolders. Rows can be renamed or deleted and new
-/// subfolders can be created from their context menu.
+/// subfolders can be created from their context menu. Tags from every visible
+/// note are listed below the folder tree, and Recently Deleted stays last.
 struct FolderSidebarView: View {
     @Environment(NotebookStore.self) private var notebook
     @Binding var selection: FolderSelection
@@ -17,26 +18,31 @@ struct FolderSidebarView: View {
 
     var body: some View {
         List {
-            sidebarRow(
-                title: "All Notes",
-                systemImage: "note.text",
-                count: notebook.noteCount(in: nil)
-            )
-            .modifier(SidebarSelection(selection: $selection, value: .allNotes))
-
-            Section {
+            Section("Folders") {
+                allNotesRow
                 ForEach(visibleFolderRows) { row in
                     folderRow(row)
                 }
             }
 
+            if !allTags.isEmpty {
+                Section("Tags") {
+                    ForEach(allTags, id: \.self) { tag in
+                        Label {
+                            Text(tag)
+                                .lineLimit(1)
+                        } icon: {
+                            Image(systemName: "number")
+                                .foregroundStyle(Color.accentColor)
+                        }
+                        .listRowSeparator(.hidden)
+                        .accessibilityLabel("Tag \(tag)")
+                    }
+                }
+            }
+
             Section {
-                sidebarRow(
-                    title: "Recently Deleted",
-                    systemImage: "trash",
-                    count: notebook.trashedNotes.count
-                )
-                .modifier(SidebarSelection(selection: $selection, value: .trash))
+                recentlyDeletedRow
             }
         }
         .listStyle(.sidebar)
@@ -47,6 +53,33 @@ struct FolderSidebarView: View {
     }
 
     // MARK: - Rows
+
+    private var allNotesRow: some View {
+        HStack(spacing: 6) {
+            Color.clear
+                .frame(width: 14, height: 22)
+            sidebarRow(
+                title: "All Notes",
+                systemImage: "folder.fill",
+                count: notebook.noteCount(in: nil)
+            )
+        }
+        .modifier(SidebarSelection(selection: $selection, value: .allNotes))
+    }
+
+    private var recentlyDeletedRow: some View {
+        HStack(spacing: 6) {
+            Color.clear
+                .frame(width: 14, height: 22)
+            sidebarRow(
+                title: "Recently Deleted",
+                systemImage: "trash",
+                count: notebook.trashedNotes.count,
+                tint: .secondary
+            )
+        }
+        .modifier(SidebarSelection(selection: $selection, value: .trash))
+    }
 
     private func folderRow(_ row: FolderRow) -> some View {
         let isExpanded = expandedFolderIDs.contains(row.folder.id)
@@ -71,14 +104,14 @@ struct FolderSidebarView: View {
 
             sidebarRow(
                 title: row.folder.name,
-                systemImage: isExpanded && row.hasChildren ? "folder.fill" : "folder",
+                systemImage: "folder.fill",
                 count: notebook.noteCount(
                     in: row.folder.id,
                     includingSubfolders: true
                 )
             )
         }
-        .padding(.leading, CGFloat(row.depth) * 14)
+        .padding(.leading, CGFloat(row.depth) * 16)
         .modifier(SidebarSelection(selection: $selection, value: .folder(row.folder.id)))
         .contextMenu {
             Button {
@@ -114,7 +147,12 @@ struct FolderSidebarView: View {
         }
     }
 
-    private func sidebarRow(title: String, systemImage: String, count: Int) -> some View {
+    private func sidebarRow(
+        title: String,
+        systemImage: String,
+        count: Int,
+        tint: Color = .accentColor
+    ) -> some View {
         Label {
             HStack(spacing: 8) {
                 Text(title)
@@ -127,8 +165,21 @@ struct FolderSidebarView: View {
             }
         } icon: {
             Image(systemName: systemImage)
+                .foregroundStyle(tint)
         }
         .accessibilityLabel("\(title), \(count) note\(count == 1 ? "" : "s")")
+    }
+
+    // MARK: - Tags
+
+    private var allTags: [String] {
+        let tags = Set(
+            notebook.notes
+                .filter { $0.deletedAt == nil }
+                .flatMap(\.tags)
+                .filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        )
+        return tags.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
     }
 
     // MARK: - Tree state
@@ -187,11 +238,21 @@ private struct SidebarSelection: ViewModifier {
 
     func body(content: Content) -> some View {
         content
+            .padding(.vertical, 4)
+            .padding(.horizontal, 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(
+                        selection == value
+                            ? Color(uiColor: .tertiarySystemFill)
+                            : Color.clear
+                    )
+            )
             .contentShape(Rectangle())
             .onTapGesture { selection = value }
-            .listRowBackground(
-                selection == value ? Color.accentColor.opacity(0.14) : Color.clear
-            )
+            .listRowSeparator(.hidden)
+            .listRowInsets(EdgeInsets(top: 2, leading: 8, bottom: 2, trailing: 8))
             .accessibilityAddTraits(selection == value ? .isSelected : [])
     }
 }

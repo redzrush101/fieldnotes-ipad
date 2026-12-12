@@ -1,5 +1,6 @@
 import LocalAuthentication
 import SwiftUI
+import UIKit
 
 // MARK: - Biometrics
 
@@ -117,24 +118,23 @@ struct LockNoteView: View {
 
     var body: some View {
         NavigationStack {
-            Form {
-                currentIdentitySection
-                unlockSection
-                newPasscodeSection
-                if let message {
-                    Section {
-                        Label(message, systemImage: "exclamationmark.triangle")
-                            .foregroundStyle(.red)
+            ScrollView {
+                VStack(spacing: 26) {
+                    header
+                    fields
+                    if let message {
+                        messageView(message)
                     }
+                    biometricAction
+                    primaryButton
                 }
-                Section {
-                    Button(role: mode == .removePasscode ? .destructive : nil, action: submit) {
-                        Text(mode.actionTitle)
-                            .frame(maxWidth: .infinity)
-                    }
-                    .disabled(!canSubmit)
-                }
+                .frame(maxWidth: 360)
+                .frame(maxWidth: .infinity)
+                .padding(.horizontal, 24)
+                .padding(.top, 36)
+                .padding(.bottom, 40)
             }
+            .background(Color(uiColor: .systemBackground))
             .navigationTitle(mode.title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -146,86 +146,136 @@ struct LockNoteView: View {
         }
     }
 
-    // MARK: Sections
+    // MARK: Presentation
+
+    private var header: some View {
+        Image(systemName: lockSymbol)
+            .font(.system(size: 34, weight: .regular))
+            .foregroundStyle(Color(uiColor: .systemYellow))
+            .frame(width: 72, height: 72)
+            .background(
+                Color(uiColor: .systemYellow).opacity(0.12),
+                in: Circle()
+            )
+            .accessibilityHidden(true)
+    }
+
+    private var lockSymbol: String {
+        mode == .removePasscode ? "lock.slash" : "lock.fill"
+    }
 
     @ViewBuilder
-    private var currentIdentitySection: some View {
-        if mode.needsCurrentPasscode {
-            Section {
-                SecureField("Current passcode", text: $currentPasscode)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
+    private var fields: some View {
+        VStack(spacing: 14) {
+            if mode.needsCurrentPasscode {
+                passcodeField("Current passcode", text: $currentPasscode)
 
                 if isAuthorized {
                     Label("Identity confirmed", systemImage: "checkmark.circle.fill")
+                        .font(.footnote.weight(.medium))
                         .foregroundStyle(.green)
-                } else if canUseBiometrics {
-                    Button {
-                        Task { await authorizeWithBiometrics() }
-                    } label: {
-                        Label(
-                            "Authenticate with \(biometryName)",
-                            systemImage: NoteBiometricAuthenticator.biometrySymbol()
-                        )
-                    }
-                    .disabled(isAuthenticating)
+                } else {
+                    Text("Enter the passcode already set for this note, or confirm with \(biometryName).")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
                 }
-            } header: {
-                Text("Current passcode")
-            } footer: {
-                Text("Enter the passcode already set for this note, or confirm with \(biometryName).")
             }
-        }
-    }
 
-    @ViewBuilder
-    private var unlockSection: some View {
-        if mode == .unlock {
-            Section {
-                SecureField("Note passcode", text: $passcode)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
+            if mode == .unlock {
+                passcodeField("Note passcode", text: $passcode)
                     .submitLabel(.go)
                     .onSubmit(submit)
+                Text("Enter this note's passcode, or use \(biometryName).")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+            }
 
-                Button("Unlock", action: submit)
-                    .disabled(passcode.isEmpty)
-
-                if canUseBiometrics {
-                    Button {
-                        Task { await unlockWithBiometrics() }
-                    } label: {
-                        Label(
-                            "Unlock with \(biometryName)",
-                            systemImage: NoteBiometricAuthenticator.biometrySymbol()
-                        )
-                    }
-                    .disabled(isAuthenticating)
-                }
-            } header: {
-                Text("Passcode")
-            } footer: {
-                Text("Enter this note's passcode, or unlock with \(biometryName).")
+            if mode.needsNewPasscode {
+                passcodeField(mode == .setPasscode ? "Passcode" : "New passcode", text: $passcode)
+                passcodeField("Confirm passcode", text: $confirmation)
+                Text("Use at least 4 characters. Only a salted hash is stored, never the passcode itself.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
             }
         }
     }
 
+    private func passcodeField(_ placeholder: String, text: Binding<String>) -> some View {
+        SecureField(placeholder, text: text)
+            .textInputAutocapitalization(.never)
+            .autocorrectionDisabled()
+            .multilineTextAlignment(.center)
+            .font(.body)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 14)
+            .frame(maxWidth: .infinity)
+            .background(
+                Color(uiColor: .secondarySystemBackground),
+                in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+            )
+            .accessibilityLabel(placeholder)
+    }
+
     @ViewBuilder
-    private var newPasscodeSection: some View {
-        if mode.needsNewPasscode {
-            Section {
-                SecureField(mode == .setPasscode ? "Passcode" : "New passcode", text: $passcode)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                SecureField("Confirm passcode", text: $confirmation)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-            } header: {
-                Text("New passcode")
-            } footer: {
-                Text("Use at least 4 characters. Only a salted hash is stored, never the passcode itself.")
+    private var biometricAction: some View {
+        if mode == .unlock, canUseBiometrics {
+            Button {
+                Task { await unlockWithBiometrics() }
+            } label: {
+                Label(
+                    "Use \(biometryName)",
+                    systemImage: NoteBiometricAuthenticator.biometrySymbol()
+                )
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(Color(uiColor: .systemYellow))
             }
+            .buttonStyle(.plain)
+            .disabled(isAuthenticating)
+            .opacity(isAuthenticating ? 0.5 : 1)
+        } else if mode.needsCurrentPasscode, canUseBiometrics, !isAuthorized {
+            Button {
+                Task { await authorizeWithBiometrics() }
+            } label: {
+                Label(
+                    "Use \(biometryName)",
+                    systemImage: NoteBiometricAuthenticator.biometrySymbol()
+                )
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(Color(uiColor: .systemYellow))
+            }
+            .buttonStyle(.plain)
+            .disabled(isAuthenticating)
+            .opacity(isAuthenticating ? 0.5 : 1)
         }
+    }
+
+    private var primaryButton: some View {
+        let isDestructive = mode == .removePasscode
+        return Button(role: isDestructive ? .destructive : nil, action: submit) {
+            Text(mode.actionTitle)
+                .font(.headline)
+                .foregroundStyle(isDestructive ? Color.white : Color.black)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 15)
+                .background(
+                    isDestructive ? Color.red : Color(uiColor: .systemYellow),
+                    in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                )
+        }
+        .buttonStyle(.plain)
+        .disabled(!canSubmit)
+        .opacity(canSubmit ? 1 : 0.4)
+    }
+
+    private func messageView(_ message: String) -> some View {
+        Label(message, systemImage: "exclamationmark.triangle")
+            .font(.footnote)
+            .foregroundStyle(.red)
+            .multilineTextAlignment(.center)
+            .frame(maxWidth: .infinity)
     }
 
     // MARK: Actions

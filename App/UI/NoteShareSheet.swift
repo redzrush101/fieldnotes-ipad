@@ -52,6 +52,33 @@ enum NoteFormatting {
         return prefix + "…"
     }
 
+    /// Renders a note as plain text for the clipboard, keeping the title,
+    /// body, checklist, and attachment names without any Markdown syntax.
+    static func plainText(for note: Note) -> String {
+        var sections: [String] = []
+
+        let title = note.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        sections.append(title.isEmpty ? "Untitled note" : title)
+
+        let body = note.body.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !body.isEmpty {
+            sections.append(body)
+        }
+
+        if !note.checklist.isEmpty {
+            let lines = note.checklist.map { item in
+                "\(item.isChecked ? "☑" : "☐")  \(item.text)"
+            }
+            sections.append(lines.joined(separator: "\n"))
+        }
+
+        if !note.attachments.isEmpty {
+            sections.append(note.attachments.map(\.filename).joined(separator: "\n"))
+        }
+
+        return sections.joined(separator: "\n\n") + "\n"
+    }
+
     /// Renders a note as Markdown, including its tags, body, checklist,
     /// attachments, and a sketch reference when ink is present.
     static func markdown(for note: Note) -> String {
@@ -310,6 +337,7 @@ struct NoteShareSheet: View {
     @State private var pdfURL: URL?
     @State private var markdownURL: URL?
     @State private var copiedMarkdown = false
+    @State private var copiedText = false
     @State private var exportError: String?
 
     init(noteID: UUID) {
@@ -326,56 +354,24 @@ struct NoteShareSheet: View {
 
     var body: some View {
         NavigationStack {
-            List {
+            ScrollView {
                 if let note {
-                    Section {
-                        ShareLink(item: markdown) {
-                            Label("Share as Markdown", systemImage: "text.alignleft")
-                        }
-                        if let pdfURL {
-                            ShareLink(item: pdfURL) {
-                                Label("Share as PDF", systemImage: "doc.richtext")
-                            }
-                        } else {
-                            Label("Preparing PDF…", systemImage: "doc.richtext")
-                                .foregroundStyle(.secondary)
-                        }
-                        if let markdownURL {
-                            ShareLink(item: markdownURL) {
-                                Label("Share Markdown file", systemImage: "doc.plaintext")
-                            }
-                        }
-                        Button {
-                            UIPasteboard.general.string = markdown
-                            copiedMarkdown = true
-                        } label: {
-                            Label(
-                                copiedMarkdown ? "Markdown copied" : "Copy as Markdown",
-                                systemImage: copiedMarkdown ? "checkmark.circle" : "doc.on.doc"
-                            )
-                        }
-                    } header: {
-                        Text("Share")
+                    VStack(alignment: .leading, spacing: 0) {
+                        actionList(for: note)
+                        Divider().padding(.vertical, 16)
+                        previewSection(for: note)
+                        Divider().padding(.vertical, 16)
+                        detailsSection(for: note)
                     }
-
-                    Section("Preview") {
-                        Text(NoteFormatting.snippet(from: markdown, limit: 400))
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                            .textSelection(.enabled)
-                    }
-
-                    Section("Details") {
-                        detailRow("Title", note.title.isEmpty ? "Untitled note" : note.title)
-                        detailRow("Words", "\(note.body.split(whereSeparator: { $0.isWhitespace }).count)")
-                        detailRow("Checklist", NoteFormatting.checklistSummary(note.checklist))
-                        detailRow("Attachments", "\(note.attachments.count)")
-                    }
+                    .padding(.horizontal, 22)
+                    .padding(.vertical, 14)
                 } else {
                     ContentUnavailableView("Note unavailable", systemImage: "note.text")
+                        .padding(.top, 60)
                 }
             }
-            .navigationTitle("Share note")
+            .background(Color(uiColor: .systemBackground))
+            .navigationTitle("Share Note")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -397,14 +393,126 @@ struct NoteShareSheet: View {
         }
     }
 
-    private func detailRow(_ title: String, _ value: String) -> some View {
-        HStack {
+    private func actionList(for note: Note) -> some View {
+        VStack(spacing: 0) {
+            if let pdfURL {
+                ShareLink(item: pdfURL) {
+                    actionLabel("Share as PDF", systemImage: "doc.richtext")
+                }
+                .buttonStyle(.plain)
+            } else {
+                actionLabel("Preparing PDF…", systemImage: "doc.richtext", isEnabled: false)
+            }
+
+            Divider().padding(.leading, 38)
+
+            ShareLink(item: markdown) {
+                actionLabel("Share as Markdown", systemImage: "text.alignleft")
+            }
+            .buttonStyle(.plain)
+
+            Divider().padding(.leading, 38)
+
+            if let markdownURL {
+                ShareLink(item: markdownURL) {
+                    actionLabel("Share Markdown File", systemImage: "doc.plaintext")
+                }
+                .buttonStyle(.plain)
+
+                Divider().padding(.leading, 38)
+            }
+
+            Button {
+                UIPasteboard.general.string = NoteFormatting.plainText(for: note)
+                copiedText = true
+            } label: {
+                actionLabel(
+                    copiedText ? "Text copied" : "Copy Text",
+                    systemImage: copiedText ? "checkmark.circle" : "doc.on.doc"
+                )
+            }
+            .buttonStyle(.plain)
+
+            Divider().padding(.leading, 38)
+
+            Button {
+                UIPasteboard.general.string = markdown
+                copiedMarkdown = true
+            } label: {
+                actionLabel(
+                    copiedMarkdown ? "Markdown copied" : "Copy Markdown",
+                    systemImage: copiedMarkdown ? "checkmark.circle" : "doc.on.doc"
+                )
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    private func actionLabel(
+        _ title: String,
+        systemImage: String,
+        isEnabled: Bool = true
+    ) -> some View {
+        HStack(spacing: 14) {
+            Image(systemName: systemImage)
+                .font(.system(size: 17, weight: .regular))
+                .foregroundStyle(
+                    isEnabled ? Color(uiColor: .systemYellow) : Color.secondary
+                )
+                .frame(width: 24)
+
             Text(title)
-            Spacer()
+                .font(.body)
+                .foregroundStyle(isEnabled ? Color.primary : Color.secondary)
+
+            Spacer(minLength: 0)
+        }
+        .padding(.vertical, 13)
+        .contentShape(Rectangle())
+    }
+
+    private func previewSection(for note: Note) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Preview")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+            Text(NoteFormatting.snippet(from: markdown, limit: 400))
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private func detailsSection(for note: Note) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text("Details")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .padding(.bottom, 4)
+
+            detailRow("Title", note.title.isEmpty ? "Untitled note" : note.title)
+            Divider()
+            detailRow("Words", "\(note.body.split(whereSeparator: { $0.isWhitespace }).count)")
+            Divider()
+            detailRow("Checklist", NoteFormatting.checklistSummary(note.checklist))
+            Divider()
+            detailRow("Attachments", "\(note.attachments.count)")
+        }
+    }
+
+    private func detailRow(_ title: String, _ value: String) -> some View {
+        HStack(spacing: 12) {
+            Text(title)
+                .font(.footnote)
+                .foregroundStyle(.primary)
+            Spacer(minLength: 0)
             Text(value)
+                .font(.footnote)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.trailing)
         }
+        .padding(.vertical, 7)
     }
 
     @MainActor

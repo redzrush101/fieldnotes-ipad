@@ -27,69 +27,196 @@ struct InkCanvas: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .firstTextBaseline) {
-                Label("Sketch", systemImage: "scribble")
-                    .font(.headline)
-                Spacer()
-                if canvasController.canUndoInsertion {
-                    Button("Undo insert", systemImage: "arrow.uturn.backward") {
-                        canvasController.undoInsertion()
-                    }
-                    .labelStyle(.iconOnly)
-                    .buttonStyle(.bordered)
-                }
-                if drawingData != nil {
-                    Button("Recognize handwriting", systemImage: "text.viewfinder") {
-                        recognizesInk = true
-                    }
-                    .labelStyle(.iconOnly)
-                    .buttonStyle(.bordered)
-                }
-                Button("Smart Script", systemImage: "wand.and.stars") {
-                    openSmartScript()
-                }
-                .labelStyle(.iconOnly)
-                .buttonStyle(.bordered)
-                .sheet(item: $smartScriptRequest) { request in
-                    SmartScriptSheet(
-                        drawing: request.drawing,
-                        writingWidth: request.writingWidth
-                    ) { strokes in
-                        // The sheet is the only insertion path, and it hands
-                        // strokes back exactly once. Nothing is written to the
-                        // canvas while the sheet is still open.
-                        canvasController.insert(strokes)
-                    }
-                }
-                Button("Drawing tools", systemImage: "pencil.tip") {
-                    toolPickerRequest = UUID()
-                }
-                .labelStyle(.iconOnly)
-                .buttonStyle(.bordered)
-            }
-
-            PencilCanvasRepresentable(
-                noteID: noteID,
-                drawingData: drawingData,
-                toolPickerRequest: toolPickerRequest,
-                controller: canvasController,
-                onDrawingChanged: onDrawingChanged
-            )
-            .frame(height: 320)
-            .background(Color(uiColor: .secondarySystemGroupedBackground))
-            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .strokeBorder(Color.primary.opacity(0.09), lineWidth: 1)
-                    .allowsHitTesting(false)
-            }
-            .accessibilityLabel("Drawing canvas")
+        PencilCanvasRepresentable(
+            noteID: noteID,
+            drawingData: drawingData,
+            toolPickerRequest: toolPickerRequest,
+            controller: canvasController,
+            onDrawingChanged: onDrawingChanged
+        )
+        .frame(maxWidth: .infinity, minHeight: 360)
+        .background(Color.clear)
+        .overlay(alignment: .bottomLeading) {
+            floatingToolbar
+                .padding(.leading, 14)
+                .padding(.bottom, 14)
         }
+        .overlay(alignment: .topTrailing) {
+            secondaryControls
+                .padding(12)
+        }
+        .accessibilityLabel("Drawing canvas")
         .sheet(isPresented: $recognizesInk) {
             if let drawingData {
                 InkRecognitionSheet(drawingData: drawingData)
             }
+        }
+    }
+
+    // MARK: - Floating palette
+
+    /// The compact quick-action pill that sits over the bottom leading edge
+    /// of the inline canvas, like the tool palette in Notes.
+    private var floatingToolbar: some View {
+        HStack(spacing: 2) {
+            toolButton(.pen, systemImage: "pencil.tip", label: "Pen")
+            toolButton(.eraser, systemImage: "eraser", label: "Eraser")
+            toolButton(.lasso, systemImage: "lasso", label: "Lasso")
+            colorMenu
+
+            toolbarDivider
+
+            Button {
+                canvasController.undo()
+            } label: {
+                compactIcon("arrow.uturn.backward")
+            }
+            .buttonStyle(.plain)
+            .disabled(!canvasController.canUndo)
+            .opacity(canvasController.canUndo ? 1 : 0.35)
+            .accessibilityLabel("Undo")
+
+            Button {
+                canvasController.redo()
+            } label: {
+                compactIcon("arrow.uturn.forward")
+            }
+            .buttonStyle(.plain)
+            .disabled(!canvasController.canRedo)
+            .opacity(canvasController.canRedo ? 1 : 0.35)
+            .accessibilityLabel("Redo")
+
+            toolbarDivider
+
+            Button {
+                openSmartScript()
+            } label: {
+                compactIcon("wand.and.stars")
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Smart Script")
+            .sheet(item: $smartScriptRequest) { request in
+                SmartScriptSheet(
+                    drawing: request.drawing,
+                    writingWidth: request.writingWidth
+                ) { strokes in
+                    // The sheet is the only insertion path, and it hands
+                    // strokes back exactly once. Nothing is written to the
+                    // canvas while the sheet is still open.
+                    canvasController.insert(strokes)
+                }
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .background(.regularMaterial, in: Capsule())
+        .overlay {
+            Capsule()
+                .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
+                .allowsHitTesting(false)
+        }
+        .shadow(color: .black.opacity(0.14), radius: 10, y: 4)
+    }
+
+    private var toolbarDivider: some View {
+        Rectangle()
+            .fill(Color.primary.opacity(0.12))
+            .frame(width: 1, height: 22)
+            .padding(.horizontal, 3)
+            .accessibilityHidden(true)
+    }
+
+    private func compactIcon(_ name: String) -> some View {
+        Image(systemName: name)
+            .font(.system(size: 16, weight: .medium))
+            .frame(width: 36, height: 32)
+            .contentShape(Rectangle())
+    }
+
+    private func toolButton(_ tool: InkTool, systemImage: String, label: String) -> some View {
+        let isSelected = canvasController.activeTool == tool
+        return Button {
+            canvasController.select(tool)
+        } label: {
+            Image(systemName: systemImage)
+                .font(.system(size: 16, weight: .medium))
+                .frame(width: 36, height: 32)
+                .foregroundStyle(isSelected ? Color.accentColor : Color.primary)
+                .background(
+                    isSelected ? Color.accentColor.opacity(0.16) : Color.clear,
+                    in: Capsule()
+                )
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+
+    private var colorMenu: some View {
+        Menu {
+            ForEach(Array(InkPalette.colors.enumerated()), id: \.offset) { _, choice in
+                Button {
+                    canvasController.setInkColor(choice.color)
+                } label: {
+                    Label {
+                        Text(choice.name)
+                    } icon: {
+                        Image(systemName: "circle.fill")
+                            .foregroundStyle(Color(uiColor: choice.color))
+                    }
+                }
+            }
+        } label: {
+            Circle()
+                .fill(Color(uiColor: canvasController.inkColor))
+                .frame(width: 18, height: 18)
+                .overlay {
+                    Circle()
+                        .strokeBorder(Color.primary.opacity(0.22), lineWidth: 1)
+                }
+                .frame(width: 36, height: 32)
+                .contentShape(Rectangle())
+        }
+        .accessibilityLabel("Ink color")
+    }
+
+    /// Secondary actions that are not part of the quick-action pill. Keeping
+    /// them separate leaves the pill compact while preserving recognition and
+    /// access to the full system tool picker.
+    private var secondaryControls: some View {
+        VStack(spacing: 8) {
+            if drawingData != nil {
+                Button {
+                    recognizesInk = true
+                } label: {
+                    Image(systemName: "text.viewfinder")
+                        .font(.system(size: 15, weight: .medium))
+                        .frame(width: 34, height: 34)
+                        .background(.regularMaterial, in: Circle())
+                        .overlay {
+                            Circle()
+                                .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
+                        }
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Recognize handwriting")
+            }
+
+            Button {
+                toolPickerRequest = UUID()
+            } label: {
+                Image(systemName: "pencil.tip.crop.circle")
+                    .font(.system(size: 15, weight: .medium))
+                    .frame(width: 34, height: 34)
+                    .background(.regularMaterial, in: Circle())
+                    .overlay {
+                        Circle()
+                            .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
+                    }
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Drawing tools")
         }
     }
 
@@ -105,6 +232,24 @@ struct InkCanvas: View {
     }
 }
 
+private enum InkTool: Equatable {
+    case pen
+    case eraser
+    case lasso
+}
+
+private enum InkPalette {
+    static let colors: [(name: String, color: UIColor)] = [
+        ("Black", .label),
+        ("Gray", .systemGray),
+        ("Red", .systemRed),
+        ("Orange", .systemOrange),
+        ("Green", .systemGreen),
+        ("Blue", .systemBlue),
+        ("Purple", .systemPurple)
+    ]
+}
+
 private struct SmartScriptRequest: Identifiable {
     let id = UUID()
     let drawing: PKDrawing
@@ -117,7 +262,12 @@ private struct SmartScriptRequest: Identifiable {
 private final class InkCanvasController {
     @ObservationIgnored weak var canvas: DrawingCanvasView?
     private(set) var canUndoInsertion = false
+    private(set) var canUndo = false
+    private(set) var canRedo = false
+    private(set) var activeTool: InkTool = .pen
+    private(set) var inkColor: UIColor = .label
     @ObservationIgnored private var insertion: Insertion?
+    @ObservationIgnored private var storedInkingTool = PKInkingTool(.pen, color: .label, width: 3)
 
     /// The exact insertion that the Undo button can reverse. It is discarded
     /// as soon as the drawing changes in any other way, so undo can never
@@ -133,6 +283,8 @@ private final class InkCanvasController {
             clearInsertionUndo()
         }
         self.canvas = canvas
+        syncToolFromCanvas()
+        refreshUndoState()
     }
 
     func detach(_ canvas: DrawingCanvasView) {
@@ -153,6 +305,97 @@ private final class InkCanvasController {
 
     func currentCanvasWidth() -> CGFloat? {
         canvas?.bounds.width
+    }
+
+    // MARK: - Tools
+
+    func select(_ tool: InkTool) {
+        activeTool = tool
+        guard let canvas else { return }
+        if !canvas.isFirstResponder {
+            canvas.becomeFirstResponder()
+        }
+        switch tool {
+        case .pen:
+            canvas.tool = storedInkingTool
+        case .eraser:
+            canvas.tool = PKEraserTool(.bitmap)
+        case .lasso:
+            canvas.tool = PKLassoTool()
+        }
+        refreshUndoState()
+    }
+
+    func setInkColor(_ color: UIColor) {
+        let current = canvas?.tool as? PKInkingTool
+        let inkType = current?.ink.inkType ?? storedInkingTool.ink.inkType
+        let width = current?.width ?? storedInkingTool.width
+        let tool = PKInkingTool(inkType, color: color, width: width)
+        storedInkingTool = tool
+        inkColor = color
+        activeTool = .pen
+        if let canvas, !canvas.isFirstResponder {
+            canvas.becomeFirstResponder()
+        }
+        canvas?.tool = tool
+        refreshUndoState()
+    }
+
+    /// Keeps the floating pill in step with tools chosen from the system
+    /// PencilKit picker.
+    func syncToolFromCanvas() {
+        guard let tool = canvas?.tool else { return }
+        if let inking = tool as? PKInkingTool {
+            storedInkingTool = inking
+            if !inkColor.isEqual(inking.ink.color) {
+                inkColor = inking.ink.color
+            }
+            if activeTool != .pen {
+                activeTool = .pen
+            }
+        } else if tool is PKEraserTool {
+            if activeTool != .eraser {
+                activeTool = .eraser
+            }
+        } else if tool is PKLassoTool {
+            if activeTool != .lasso {
+                activeTool = .lasso
+            }
+        }
+    }
+
+    // MARK: - Undo
+
+    func refreshUndoState() {
+        let manager = canvas?.undoManager
+        let newCanUndo = canUndoInsertion || (manager?.canUndo ?? false)
+        let newCanRedo = manager?.canRedo ?? false
+        if canUndo != newCanUndo {
+            canUndo = newCanUndo
+        }
+        if canRedo != newCanRedo {
+            canRedo = newCanRedo
+        }
+    }
+
+    func undo() {
+        if canUndoInsertion {
+            undoInsertion()
+            return
+        }
+        if let canvas, !canvas.isFirstResponder {
+            canvas.becomeFirstResponder()
+        }
+        canvas?.undoManager?.undo()
+        refreshUndoState()
+    }
+
+    func redo() {
+        if let canvas, !canvas.isFirstResponder {
+            canvas.becomeFirstResponder()
+        }
+        canvas?.undoManager?.redo()
+        refreshUndoState()
     }
 
     /// Appends handwriting below the existing ink and remembers how to undo
@@ -182,6 +425,7 @@ private final class InkCanvasController {
             resultData: canvas.drawing.dataRepresentation()
         )
         canUndoInsertion = true
+        refreshUndoState()
         canvas.updateExtent()
 
         let insertedBounds = inserted.reduce(CGRect.null) { $0.union($1.renderBounds) }
@@ -194,10 +438,11 @@ private final class InkCanvasController {
     /// stroke count means someone drew, erased, or undid something since the
     /// insertion, so the insertion is no longer the last change.
     func drawingDidChange() {
-        guard let canvas, let insertion else { return }
-        if canvas.drawing.strokes.count != insertion.strokeCount {
+        guard let canvas else { return }
+        if let insertion, canvas.drawing.strokes.count != insertion.strokeCount {
             clearInsertionUndo()
         }
+        refreshUndoState()
     }
 
     func undoInsertion() {
@@ -215,6 +460,7 @@ private final class InkCanvasController {
     private func clearInsertionUndo() {
         insertion = nil
         canUndoInsertion = false
+        refreshUndoState()
     }
 }
 
@@ -239,6 +485,7 @@ private struct PencilCanvasRepresentable: UIViewRepresentable {
         canvas.alwaysBounceHorizontal = false
         canvas.minimumZoomScale = 1
         canvas.maximumZoomScale = 1
+        canvas.tool = PKInkingTool(.pen, color: .label, width: 3)
         canvas.accessibilityLabel = "Drawing area"
         canvas.accessibilityHint = "Draw with Apple Pencil or your finger. Use the PencilKit tool palette to change tools and colors."
 
@@ -258,9 +505,11 @@ private struct PencilCanvasRepresentable: UIViewRepresentable {
             coordinator.currentID = noteID
             coordinator.lastEmittedData = nil
             coordinator.load(drawingData, into: canvas)
+            controller.refreshUndoState()
         } else if drawingData != coordinator.lastEmittedData,
                   drawingData != coordinator.lastLoadedData {
             coordinator.load(drawingData, into: canvas)
+            controller.refreshUndoState()
         }
         coordinator.onDrawingChanged = onDrawingChanged
         if let toolPickerRequest, toolPickerRequest != coordinator.lastToolPickerRequest {
@@ -299,6 +548,7 @@ private struct PencilCanvasRepresentable: UIViewRepresentable {
             guard let picker else { return }
             if !canvas.isFirstResponder { canvas.becomeFirstResponder() }
             picker.setVisible(true, forFirstResponder: canvas)
+            controller.refreshUndoState()
         }
 
         func load(_ data: Data?, into canvas: DrawingCanvasView) {
@@ -311,6 +561,9 @@ private struct PencilCanvasRepresentable: UIViewRepresentable {
                 canvas.drawing = PKDrawing()
                 lastLoadedData = nil
             }
+            // Loading a different note invalidates any undo history from the
+            // previous note's ink.
+            canvas.undoManager?.removeAllActions()
             lastEmittedData = nil
             canvas.updateExtent()
         }
@@ -333,6 +586,18 @@ private struct PencilCanvasRepresentable: UIViewRepresentable {
             (canvasView as? DrawingCanvasView)?.updateExtent()
             controller.drawingDidChange()
             persist(canvasView.drawing, for: currentID)
+        }
+
+        func canvasViewDidBeginUsingTool(_ canvasView: PKCanvasView) {
+            if !canvasView.isFirstResponder {
+                canvasView.becomeFirstResponder()
+            }
+            controller.syncToolFromCanvas()
+            controller.refreshUndoState()
+        }
+
+        func canvasViewDidEndUsingTool(_ canvasView: PKCanvasView) {
+            controller.refreshUndoState()
         }
     }
 }

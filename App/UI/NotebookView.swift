@@ -11,18 +11,31 @@ enum FolderSelection: Hashable {
 /// middle and the selected note on the right.
 struct NotebookView: View {
     @Environment(NotebookStore.self) private var notebook
-    @State private var folderSelection: FolderSelection = .allNotes
+    @State private var folderSelection: FolderSelection
     @State private var selectedNoteID: UUID?
     @State private var searchText = ""
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
+    /// Lets a demo/preview pin the layout without overwriting the person's
+    /// real layout preference in UserDefaults.
+    @State private var layoutOverride: NotesLayout?
 
     @AppStorage("notesSortOrder") private var sortOrder: SortOrder = .dateEdited
-    @AppStorage("notesLayout") private var notesLayout: NotesLayout = .list
+    @AppStorage("notesLayout") private var storedLayout: NotesLayout = .list
 
     @State private var folderSheet: FolderSheet?
     @State private var folderNameDraft = ""
     @State private var folderPendingDeletion: NoteFolder?
     @State private var showingDeleteFolderConfirmation = false
+
+    init(
+        initialSelection: FolderSelection = .allNotes,
+        initialNoteID: UUID? = nil,
+        initialLayout: NotesLayout? = nil
+    ) {
+        _folderSelection = State(initialValue: initialSelection)
+        _selectedNoteID = State(initialValue: initialNoteID)
+        _layoutOverride = State(initialValue: initialLayout)
+    }
 
     var body: some View {
         NavigationSplitView(columnVisibility: $columnVisibility) {
@@ -33,13 +46,20 @@ struct NotebookView: View {
                 onDeleteFolder: presentDeleteFolderConfirmation
             )
             .navigationTitle("Folders")
+            .navigationSplitViewColumnWidth(min: 240, ideal: 280, max: 360)
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    Button {
+                        presentNewFolder()
+                    } label: {
+                        Label("New Folder", systemImage: "folder.badge.plus")
+                    }
                     folderMenu
                 }
             }
         } content: {
             notesColumn
+                .navigationSplitViewColumnWidth(min: 300, ideal: 340)
         } detail: {
             detailColumn
         }
@@ -102,34 +122,17 @@ struct NotebookView: View {
     // MARK: - Columns
 
     private var notesColumn: some View {
-        Group {
-            if folderSelection == .trash {
-                TrashView(selection: $selectedNoteID, searchText: searchText)
-            } else if notesLayout == .gallery {
-                notesGallery
-            } else {
-                notesList
-            }
+        VStack(spacing: 0) {
+            notesHeader
+            notesContent
         }
-        .navigationTitle(folderTitle)
-        .searchable(
-            text: $searchText,
-            placement: .navigationBarDrawer(displayMode: .always),
-            prompt: Text(folderSelection == .trash ? "Search deleted notes" : "Search notes")
-        )
-        .toolbar {
+        .background(Color(uiColor: .systemBackground))
+        .overlay(alignment: .bottomTrailing) {
             if folderSelection != .trash {
-                ToolbarItemGroup(placement: .topBarTrailing) {
-                    sortMenu
-                    layoutToggle
-                    Button(action: createNote) {
-                        Label("New note", systemImage: "square.and.pencil")
-                    }
-                    .accessibilityHint("Creates a note in the current folder and opens it for editing")
-                }
+                composeButton
             }
         }
-        .safeAreaInset(edge: .bottom) {
+        .safeAreaInset(edge: .bottom, spacing: 0) {
             if let error = notebook.persistenceError {
                 Label(error, systemImage: "exclamationmark.triangle")
                     .font(.footnote)
@@ -138,25 +141,102 @@ struct NotebookView: View {
                     .background(.regularMaterial)
             }
         }
+        .navigationTitle("")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if folderSelection != .trash {
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    layoutToggle
+                    sortMenu
+                    moreMenu
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var notesContent: some View {
+        if folderSelection == .trash {
+            TrashView(selection: $selectedNoteID, searchText: searchText)
+        } else if notesLayout == .gallery {
+            notesGallery
+        } else {
+            notesList
+        }
+    }
+
+    private var notesHeader: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(folderTitle)
+                    .font(.largeTitle.bold())
+                    .lineLimit(1)
+                Text(noteCountText)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            searchField
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 20)
+        .padding(.top, 4)
+        .padding(.bottom, 10)
+        .background(Color(uiColor: .systemBackground))
+    }
+
+    private var searchField: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "magnifyingglass")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+            TextField(
+                folderSelection == .trash ? "Search deleted notes" : "Search notes",
+                text: $searchText
+            )
+            .textFieldStyle(.plain)
+            .font(.subheadline)
+            .submitLabel(.search)
+            .autocorrectionDisabled()
+            .textInputAutocapitalization(.never)
+            if !searchText.isEmpty {
+                Button {
+                    searchText = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.subheadline)
+                        .foregroundStyle(.tertiary)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Clear search")
+            }
+        }
+        .padding(.horizontal, 10)
+        .frame(height: 36)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(Color(uiColor: .tertiarySystemFill))
+        )
     }
 
     // MARK: - List layout
 
+    @ViewBuilder
     private var notesList: some View {
-        List(selection: $selectedNoteID) {
-            if listedNotes.isEmpty {
-                emptyState
-                    .listRowSeparator(.hidden)
-                    .listRowBackground(Color.clear)
-            } else {
+        if listedNotes.isEmpty {
+            notesEmptyState
+        } else {
+            List(selection: $selectedNoteID) {
                 if !pinnedListedNotes.isEmpty {
-                    Section("Pinned") {
+                    Section {
                         ForEach(pinnedListedNotes) { note in
                             noteRow(note)
                         }
                         .onDelete { offsets in
                             deleteNotes(pinnedListedNotes, at: offsets)
                         }
+                    } header: {
+                        pinnedHeader
                     }
                 }
                 if !otherListedNotes.isEmpty {
@@ -170,10 +250,17 @@ struct NotebookView: View {
                     }
                 }
             }
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
+            .background(Color(uiColor: .systemBackground))
         }
-        .listStyle(.plain)
-        .scrollContentBackground(.hidden)
-        .background(Color(uiColor: .secondarySystemGroupedBackground))
+    }
+
+    private var pinnedHeader: some View {
+        Text("Pinned")
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(.secondary)
+            .textCase(nil)
     }
 
     @ViewBuilder
@@ -197,11 +284,18 @@ struct NotebookView: View {
     private var notesGallery: some View {
         Group {
             if listedNotes.isEmpty {
-                emptyState
+                notesEmptyState
             } else {
                 ScrollView {
                     LazyVGrid(
-                        columns: [GridItem(.adaptive(minimum: 170), spacing: 12)],
+                        columns: [
+                            GridItem(
+                                .adaptive(minimum: 220, maximum: 340),
+                                spacing: 12,
+                                alignment: .top
+                            )
+                        ],
+                        alignment: .leading,
                         spacing: 12
                     ) {
                         ForEach(listedNotes) { note in
@@ -223,19 +317,27 @@ struct NotebookView: View {
                             }
                         }
                     }
-                    .padding(12)
+                    .padding(16)
+                    .padding(.bottom, 76)
                 }
-                .background(Color(uiColor: .secondarySystemGroupedBackground))
+                .background(Color(uiColor: .systemGroupedBackground))
             }
         }
     }
 
     @ViewBuilder
-    private var emptyState: some View {
+    private var notesEmptyState: some View {
         if searchText.isEmpty {
-            ContentUnavailableView("No Notes", systemImage: "note.text")
+            NotesEmptyState(
+                title: "No Notes",
+                systemImage: "note.text"
+            )
         } else {
-            ContentUnavailableView.search(text: searchText)
+            NotesEmptyState(
+                title: "No Results",
+                systemImage: "magnifyingglass",
+                message: "No notes match “\(searchText)”."
+            )
         }
     }
 
@@ -281,15 +383,32 @@ struct NotebookView: View {
                     .id(selectedNoteID)
             }
         } else {
-            ContentUnavailableView(
-                "Choose a Note",
+            NotesEmptyState(
+                title: "Choose a Note",
                 systemImage: "note.text",
-                description: Text("Select a note or create a new one.")
+                message: "Select a note or create a new one."
             )
         }
     }
 
     // MARK: - Toolbar
+
+    private var composeButton: some View {
+        Button(action: createNote) {
+            Image(systemName: "square.and.pencil")
+                .font(.system(size: 21, weight: .semibold))
+                .foregroundStyle(.black)
+                .frame(width: 56, height: 56)
+                .background(Circle().fill(Color.accentColor))
+                .shadow(color: .black.opacity(0.18), radius: 8, y: 3)
+        }
+        .buttonStyle(.plain)
+        .contentShape(Circle())
+        .accessibilityLabel("New Note")
+        .accessibilityHint("Creates a note in the current folder and opens it for editing")
+        .padding(.trailing, 18)
+        .padding(.bottom, 18)
+    }
 
     private var folderMenu: some View {
         Menu {
@@ -342,7 +461,7 @@ struct NotebookView: View {
 
     private var layoutToggle: some View {
         Button {
-            notesLayout = notesLayout == .list ? .gallery : .list
+            setLayout(notesLayout == .list ? .gallery : .list)
         } label: {
             Label(
                 notesLayout == .list ? "Show Gallery" : "Show List",
@@ -351,7 +470,38 @@ struct NotebookView: View {
         }
     }
 
+    private var moreMenu: some View {
+        Menu {
+            Picker("Sort By", selection: $sortOrder) {
+                ForEach(SortOrder.allCases) { order in
+                    Label(order.title, systemImage: order.systemImage)
+                        .tag(order)
+                }
+            }
+            Button {
+                setLayout(notesLayout == .list ? .gallery : .list)
+            } label: {
+                Label(
+                    notesLayout == .list ? "Show as Gallery" : "Show as List",
+                    systemImage: notesLayout == .list ? "square.grid.2x2" : "list.bullet"
+                )
+            }
+            Divider()
+            Button {
+                presentNewFolder()
+            } label: {
+                Label("New Folder", systemImage: "folder.badge.plus")
+            }
+        } label: {
+            Label("More", systemImage: "ellipsis.circle")
+        }
+    }
+
     // MARK: - Derived state
+
+    private var notesLayout: NotesLayout {
+        layoutOverride ?? storedLayout
+    }
 
     private var listedNotes: [Note] {
         switch folderSelection {
@@ -383,6 +533,11 @@ struct NotebookView: View {
         }
     }
 
+    private var noteCountText: String {
+        let count = listedNotes.count
+        return "\(count) Note\(count == 1 ? "" : "s")"
+    }
+
     private var selectedFolder: NoteFolder? {
         guard case .folder(let id) = folderSelection else { return nil }
         return notebook.folders.first { $0.id == id }
@@ -397,6 +552,14 @@ struct NotebookView: View {
     }
 
     // MARK: - Actions
+
+    private func setLayout(_ layout: NotesLayout) {
+        if layoutOverride != nil {
+            layoutOverride = layout
+        } else {
+            storedLayout = layout
+        }
+    }
 
     private func createNote() {
         let folderID: UUID?
@@ -491,7 +654,7 @@ private extension SortOrder {
     }
 }
 
-private enum NotesLayout: String {
+enum NotesLayout: String {
     case list
     case gallery
 }
@@ -563,31 +726,31 @@ private struct NoteCardView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
+            HStack(alignment: .top, spacing: 6) {
                 Text(displayTitle)
-                    .font(.headline.weight(.bold))
+                    .font(.headline)
                     .lineLimit(2)
+                Spacer(minLength: 0)
                 if note.isPinned {
                     Image(systemName: "pin.fill")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                         .accessibilityLabel("Pinned")
                 }
-                Spacer(minLength: 0)
             }
 
             if !snippet.isEmpty {
                 Text(snippet)
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
-                    .lineLimit(3)
+                    .lineLimit(5)
             }
 
-            Spacer(minLength: 0)
+            Spacer(minLength: 6)
 
             if let folderName {
-                Label(folderName, systemImage: "folder")
-                    .font(.caption2)
+                Text(folderName)
+                    .font(.caption)
                     .foregroundStyle(Color.accentColor)
                     .lineLimit(1)
             }
@@ -595,7 +758,7 @@ private struct NoteCardView: View {
             if !note.tags.isEmpty {
                 HStack(spacing: 4) {
                     ForEach(Array(note.tags.prefix(2).enumerated()), id: \.offset) { _, tag in
-                        Text(tag)
+                        Text("#\(tag)")
                             .font(.caption2.weight(.medium))
                             .lineLimit(1)
                             .padding(.horizontal, 6)
@@ -612,19 +775,22 @@ private struct NoteCardView: View {
             }
 
             Text(NoteDateText.listDate(for: note.updatedAt))
-                .font(.caption2)
+                .font(.caption)
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
         }
-        .frame(maxWidth: .infinity, minHeight: 132, alignment: .topLeading)
-        .padding(12)
+        .frame(maxWidth: .infinity, minHeight: 176, alignment: .topLeading)
+        .padding(14)
         .background(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(Color(uiColor: .tertiarySystemGroupedBackground))
+                .fill(Color(uiColor: .secondarySystemGroupedBackground))
         )
         .overlay(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(isSelected ? Color.accentColor : Color.clear, lineWidth: 2)
+                .strokeBorder(
+                    isSelected ? Color.accentColor : Color.primary.opacity(0.05),
+                    lineWidth: isSelected ? 2 : 1
+                )
         )
         .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         .accessibilityElement(children: .combine)
@@ -645,7 +811,7 @@ private struct DeletedNoteDetailView: View {
                 Text(note.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                      ? "New Note"
                      : note.title)
-                    .font(.system(.largeTitle, design: .serif, weight: .semibold))
+                    .font(.largeTitle.bold())
 
                 if let deletedAt = note.deletedAt {
                     Label(NoteDateText.trashDate(for: deletedAt), systemImage: "trash")
@@ -655,7 +821,7 @@ private struct DeletedNoteDetailView: View {
 
                 if !note.body.isEmpty {
                     Text(note.body)
-                        .font(.system(.body, design: .serif))
+                        .font(.body)
                         .lineSpacing(5)
                 }
 
@@ -692,7 +858,7 @@ private struct DeletedNoteDetailView: View {
             .padding(28)
             .frame(maxWidth: .infinity, alignment: .topLeading)
         }
-        .background(Color(uiColor: .systemGroupedBackground))
+        .background(Color(uiColor: .systemBackground))
         .navigationTitle("Deleted Note")
         .navigationBarTitleDisplayMode(.inline)
     }

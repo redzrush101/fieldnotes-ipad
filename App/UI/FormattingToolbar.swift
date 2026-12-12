@@ -299,7 +299,9 @@ final class RichTextEditorController {
 
 // MARK: - Formatting toolbar
 
-/// The floating formatting bar shown below the note editor.
+/// The formatting accessory shown above the keyboard (and kept at the bottom
+/// of the note when the keyboard is hidden). It is a horizontal strip of plain
+/// icons, with no bordered buttons, matching Notes on iPad.
 struct FormattingToolbar: View {
     let controller: RichTextEditorController
     var isChecklistActive = false
@@ -307,12 +309,15 @@ struct FormattingToolbar: View {
     let onToggleChecklist: () -> Void
     let onInsertAttachment: (AttachmentInsertionRequest) -> Void
     let onShowTags: () -> Void
+    var onScanDocument: (() -> Void)? = nil
+    var markupAttachments: [NoteAttachment] = []
+    var onOpenMarkup: ((NoteAttachment) -> Void)? = nil
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 2) {
                 styleMenu
-                divider
+                groupGap
                 formatButton("Bold", systemImage: "bold", isActive: controller.formatting.isBold) {
                     controller.toggleBold()
                 }
@@ -325,23 +330,29 @@ struct FormattingToolbar: View {
                 formatButton("Strikethrough", systemImage: "strikethrough", isActive: controller.formatting.isStruckThrough) {
                     controller.toggleStrikethrough()
                 }
-                divider
+                groupGap
                 formatButton("Checklist", systemImage: "checklist", isActive: isChecklistActive) {
                     onToggleChecklist()
                 }
-                attachmentMenu
+                if let onScanDocument {
+                    formatButton("Scan document", systemImage: "doc.viewfinder", action: onScanDocument)
+                }
+                if !markupAttachments.isEmpty, let onOpenMarkup {
+                    markupMenu(onOpenMarkup)
+                }
                 formatButton("Tags", systemImage: "tag", isActive: isTagsActive) {
                     onShowTags()
                 }
-                divider
+                attachmentMenu
+                groupGap
                 formatButton("Dismiss keyboard", systemImage: "keyboard.chevron.compact.down") {
                     controller.dismissKeyboard()
                 }
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 5)
+            .padding(.horizontal, 12)
+            .frame(height: 44)
         }
-        .background(.regularMaterial)
+        .background(Color(uiColor: .systemBackground))
         .overlay(alignment: .top) {
             Divider()
         }
@@ -349,10 +360,10 @@ struct FormattingToolbar: View {
         .accessibilityLabel("Formatting")
     }
 
-    private var divider: some View {
-        Divider()
-            .frame(height: 20)
-            .padding(.horizontal, 4)
+    /// A little extra room between icon groups without drawing a border.
+    private var groupGap: some View {
+        Color.clear
+            .frame(width: 10, height: 1)
     }
 
     private var styleMenu: some View {
@@ -369,14 +380,11 @@ struct FormattingToolbar: View {
                 }
             }
         } label: {
-            HStack(spacing: 3) {
-                Text("Aa")
-                    .font(.system(size: 17, weight: .semibold))
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 9, weight: .bold))
-            }
-            .frame(width: 44, height: 34)
-            .contentShape(Rectangle())
+            Text("Aa")
+                .font(.system(size: 19, weight: .semibold))
+                .foregroundStyle(Color.primary)
+                .frame(width: 40, height: 40)
+                .contentShape(Rectangle())
         }
         .accessibilityLabel("Text style")
     }
@@ -391,11 +399,29 @@ struct FormattingToolbar: View {
             }
         } label: {
             Image(systemName: "paperclip")
-                .font(.system(size: 16, weight: .medium))
-                .frame(width: 34, height: 34)
+                .font(.system(size: 17))
+                .foregroundStyle(Color.primary)
+                .frame(width: 36, height: 40)
                 .contentShape(Rectangle())
         }
         .accessibilityLabel("Insert attachment")
+    }
+
+    private func markupMenu(_ action: @escaping (NoteAttachment) -> Void) -> some View {
+        Menu {
+            ForEach(markupAttachments) { attachment in
+                Button(attachment.filename) {
+                    action(attachment)
+                }
+            }
+        } label: {
+            Image(systemName: "pencil.tip.crop.circle")
+                .font(.system(size: 17))
+                .foregroundStyle(Color.primary)
+                .frame(width: 36, height: 40)
+                .contentShape(Rectangle())
+        }
+        .accessibilityLabel("Mark up attachment")
     }
 
     private func formatButton(
@@ -406,13 +432,9 @@ struct FormattingToolbar: View {
     ) -> some View {
         Button(action: action) {
             Image(systemName: systemImage)
-                .font(.system(size: 16, weight: .medium))
-                .frame(width: 34, height: 34)
+                .font(.system(size: 17))
+                .frame(width: 36, height: 40)
                 .foregroundStyle(isActive ? Color.accentColor : Color.primary)
-                .background(
-                    isActive ? Color.accentColor.opacity(0.16) : Color.clear,
-                    in: RoundedRectangle(cornerRadius: 8, style: .continuous)
-                )
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

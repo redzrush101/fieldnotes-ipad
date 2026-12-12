@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// One row in the notes list, styled after Apple Notes: a bold title, a
-/// date-and-preview line, an optional folder line and any tags.
+/// date-and-preview line in gray, an optional folder line and any tags.
 struct NoteRowView: View {
     let note: Note
     let snippet: String
@@ -13,10 +13,10 @@ struct NoteRowView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 4) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text(displayTitle)
-                    .font(.headline.weight(.bold))
+                    .font(.headline)
                     .lineLimit(1)
                 if note.isPinned {
                     Image(systemName: "pin.fill")
@@ -29,33 +29,32 @@ struct NoteRowView: View {
 
             HStack(spacing: 6) {
                 Text(NoteDateText.listDate(for: note.updatedAt))
-                    .font(.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .fixedSize()
                 if !snippet.isEmpty {
                     Text(snippet)
-                        .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
             }
+            .font(.subheadline)
 
             if let folderName {
-                Label(folderName, systemImage: "folder")
+                Text(folderName)
                     .font(.caption)
                     .foregroundStyle(Color.accentColor)
                     .lineLimit(1)
             }
 
             if !note.tags.isEmpty {
-                HStack(spacing: 6) {
+                HStack(spacing: 5) {
                     ForEach(Array(note.tags.prefix(3).enumerated()), id: \.offset) { _, tag in
-                        Text(tag)
+                        Text("#\(tag)")
                             .font(.caption2.weight(.medium))
                             .lineLimit(1)
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 3)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
                             .foregroundStyle(Color.accentColor)
                             .background(Capsule().fill(Color.accentColor.opacity(0.12)))
                     }
@@ -67,7 +66,37 @@ struct NoteRowView: View {
                 }
             }
         }
-        .padding(.vertical, 6)
+        .padding(.vertical, 4)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// A deliberately quiet empty state: a gray SF Symbol above a line of
+/// secondary text, with no heavy card chrome.
+struct NotesEmptyState: View {
+    let title: String
+    var systemImage: String = "note.text"
+    var message: String?
+
+    var body: some View {
+        VStack(spacing: 10) {
+            Image(systemName: systemImage)
+                .font(.system(size: 36, weight: .light))
+                .foregroundStyle(.tertiary)
+            Text(title)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+            if let message {
+                Text(message)
+                    .font(.footnote)
+                    .foregroundStyle(.tertiary)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: 280)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(32)
         .accessibilityElement(children: .combine)
     }
 }

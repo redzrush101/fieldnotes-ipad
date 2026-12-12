@@ -145,29 +145,12 @@ struct NoteDetailView: View {
 
     @ToolbarContentBuilder
     private var toolbarContent: some ToolbarContent {
-        ToolbarItem(placement: .principal) {
-            if let note {
-                Text(note.updatedAt, format: .dateTime.month(.abbreviated).day().hour().minute())
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .accessibilityLabel(
-                        "Last edited \(note.updatedAt.formatted(date: .long, time: .shortened))"
-                    )
-            }
-        }
+        // Notes on iPad shows only the share button and the "..." menu in the
+        // detail column; the split view owns the back/list navigation.
         ToolbarItemGroup(placement: .topBarTrailing) {
             if let note {
                 if note.deletedAt == nil {
                     if lockRegistry.canShowContent(noteID) {
-                        Button {
-                            notebook.setPinned(!note.isPinned, for: noteID)
-                        } label: {
-                            Label(
-                                note.isPinned ? "Unpin note" : "Pin note",
-                                systemImage: note.isPinned ? "pin.fill" : "pin"
-                            )
-                        }
-
                         Button {
                             activeSheet = .share
                         } label: {
@@ -176,17 +159,13 @@ struct NoteDetailView: View {
                     }
 
                     Menu {
-                        lockMenuItems
-                    } label: {
-                        Label("Lock options", systemImage: lockSymbol)
-                    }
-
-                    if lockRegistry.canShowContent(noteID) {
-                        Menu {
+                        if lockRegistry.canShowContent(noteID) {
                             noteMenu(for: note)
-                        } label: {
-                            Label("Note options", systemImage: "ellipsis.circle")
+                        } else {
+                            lockMenuItems
                         }
+                    } label: {
+                        Label("Note options", systemImage: "ellipsis.circle")
                     }
                 } else {
                     Button {
@@ -201,6 +180,15 @@ struct NoteDetailView: View {
 
     @ViewBuilder
     private func noteMenu(for note: Note) -> some View {
+        Button {
+            notebook.setPinned(!note.isPinned, for: noteID)
+        } label: {
+            Label(
+                note.isPinned ? "Unpin note" : "Pin note",
+                systemImage: note.isPinned ? "pin.slash" : "pin"
+            )
+        }
+
         Menu {
             Button {
                 notebook.moveNote(noteID, to: nil)
@@ -229,6 +217,8 @@ struct NoteDetailView: View {
             Label("Move to folder", systemImage: "folder")
         }
 
+        Divider()
+
         Button("Tags", systemImage: "tag") { showsTags.toggle() }
         Button("Checklist", systemImage: "checklist") { toggleChecklist() }
         Button("Attachment", systemImage: "paperclip") { showsAttachments.toggle() }
@@ -247,6 +237,15 @@ struct NoteDetailView: View {
                 Label("Markup attachment", systemImage: "pencil.tip.crop.circle")
             }
         }
+
+        Divider()
+
+        Menu {
+            lockMenuItems
+        } label: {
+            Label("Lock", systemImage: lockSymbol)
+        }
+
         Divider()
         Button("Delete note", systemImage: "trash", role: .destructive) {
             confirmsDeletion = true
@@ -256,19 +255,27 @@ struct NoteDetailView: View {
     // MARK: - Editor
 
     private func editor(for note: Note) -> some View {
+        // One continuous surface: bold title line, gray edited line, then the
+        // body and the inline sections. No card chrome, no navigation title.
         ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
+            VStack(alignment: .leading, spacing: 0) {
                 TextField("Untitled note", text: titleBinding)
-                    .font(.system(.largeTitle, design: .serif).weight(.bold))
+                    .font(.system(size: 24, weight: .bold))
+                    .foregroundStyle(.primary)
                     .textFieldStyle(.plain)
                     .focused($titleFocused)
                     .submitLabel(.next)
                     .onSubmit { controller.focus() }
                     .accessibilityLabel("Note title")
 
-                if !note.tags.isEmpty {
-                    tagStrip(note.tags)
-                }
+                Text(editedCaption(for: note.updatedAt))
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .padding(.top, 2)
+                    .padding(.bottom, 6)
+                    .accessibilityLabel(
+                        "Edited \(note.updatedAt.formatted(date: .long, time: .shortened))"
+                    )
 
                 ZStack(alignment: .topLeading) {
                     RichTextEditor(
@@ -282,47 +289,73 @@ struct NoteDetailView: View {
 
                     if note.body.isEmpty {
                         Text("Note text")
+                            .font(.body)
                             .foregroundStyle(.tertiary)
-                            .padding(.top, 12)
-                            .padding(.leading, 2)
+                            .padding(.top, 8)
+                            .padding(.leading, 1)
                             .allowsHitTesting(false)
                             .accessibilityHidden(true)
                     }
                 }
 
+                if !note.tags.isEmpty {
+                    inlineDivider
+                    tagStrip(note.tags)
+                }
+
                 if showsTags {
+                    inlineDivider
                     TagsEditorView(noteID: noteID)
                 }
 
                 if showsChecklist {
+                    inlineDivider
                     ChecklistEditorView(noteID: noteID)
+                        .tint(Color(uiColor: .systemYellow))
                 }
 
                 if showsAttachments {
+                    inlineDivider
                     AttachmentGridView(noteID: noteID, insertionRequest: $attachmentRequest)
                 }
 
+                inlineDivider
                 InkCanvas(noteID: noteID, drawingData: note.drawingData) { id, data in
                     notebook.updateDrawing(data, for: id)
                 }
             }
             .frame(maxWidth: 840, alignment: .leading)
-            .padding(.horizontal, 28)
-            .padding(.top, 18)
-            .padding(.bottom, 44)
+            .padding(.horizontal, 24)
+            .padding(.top, 14)
+            .padding(.bottom, 48)
             .frame(maxWidth: .infinity, alignment: .top)
         }
         .scrollDismissesKeyboard(.interactively)
-        .background(Color(uiColor: .systemGroupedBackground))
-        .navigationTitle(note.title.isEmpty ? "Untitled note" : note.title)
-        .navigationBarTitleDisplayMode(.inline)
-        .safeAreaInset(edge: .bottom) { formattingBar }
+        .background(Color(uiColor: .systemBackground))
+        .safeAreaInset(edge: .bottom, spacing: 0) { formattingBar }
         .onAppear { syncSections(with: note) }
         .onChange(of: noteID) { _, _ in
             if let note = notebook.note(id: noteID) {
                 syncSections(with: note)
             }
         }
+    }
+
+    /// The small gray "Edited …" line under the title. Notes uses "just now"
+    /// for very recent edits and relative dates for older ones.
+    private func editedCaption(for date: Date) -> String {
+        let elapsed = Date.now.timeIntervalSince(date)
+        if elapsed < 60 {
+            return "Edited just now"
+        }
+        let formatter = RelativeDateTimeFormatter()
+        formatter.unitsStyle = .full
+        return "Edited \(formatter.localizedString(for: date, relativeTo: .now))"
+    }
+
+    private var inlineDivider: some View {
+        Divider()
+            .padding(.vertical, 14)
     }
 
     private func syncSections(with note: Note) {
@@ -342,8 +375,18 @@ struct NoteDetailView: View {
                 showsAttachments = true
                 attachmentRequest = request
             },
-            onShowTags: { showsTags.toggle() }
+            onShowTags: { showsTags.toggle() },
+            onScanDocument: scanDocumentAction,
+            markupAttachments: markupAttachments,
+            onOpenMarkup: { attachment in
+                activeSheet = .markup(attachment)
+            }
         )
+    }
+
+    private var scanDocumentAction: (() -> Void)? {
+        guard DocumentScannerView.isSupported else { return nil }
+        return { showsScanner = true }
     }
 
     private func toggleChecklist() {
@@ -364,16 +407,14 @@ struct NoteDetailView: View {
 
     private func tagStrip(_ tags: [String]) -> some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 6) {
+            HStack(spacing: 14) {
                 ForEach(tags, id: \.self) { tag in
                     Button {
                         showsTags = true
                     } label: {
                         Text("#\(tag)")
-                            .font(.caption.weight(.medium))
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 5)
-                            .background(Color.accentColor.opacity(0.12), in: Capsule())
+                            .font(.subheadline)
+                            .foregroundStyle(Color.accentColor)
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("Edit tag \(tag)")
@@ -472,7 +513,9 @@ struct NoteDetailView: View {
     }
 }
 
-/// A rounded card used by the optional editor sections.
+/// A borderless section used by the optional editor sections. Notes places
+/// checklists, tags, and attachments inline under the body, separated only by
+/// thin dividers, so this deliberately has no card or background chrome.
 struct NoteSectionCard<Content: View>: View {
     let title: String
     let systemImage: String
@@ -487,15 +530,12 @@ struct NoteSectionCard<Content: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Label(title, systemImage: systemImage)
-                .font(.headline)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
             content
         }
-        .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            Color(uiColor: .secondarySystemGroupedBackground),
-            in: RoundedRectangle(cornerRadius: 16, style: .continuous)
-        )
+        .padding(.vertical, 2)
     }
 }
 

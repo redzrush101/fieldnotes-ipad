@@ -11,16 +11,23 @@ struct HandwritingStyleView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            HStack {
-                Text("Style")
-                    .font(.headline)
+            HStack(alignment: .firstTextBaseline) {
+                Text("Fine Tuning")
+                    .font(.system(.subheadline, design: .default, weight: .semibold))
+                    .foregroundStyle(.secondary)
                 Spacer()
-                Button("Reset") {
-                    style = .default
+                Button {
+                    withAnimation(.snappy) {
+                        style = .default
+                    }
+                } label: {
+                    Label("Reset", systemImage: "arrow.counterclockwise")
+                        .font(.system(.subheadline, design: .default, weight: .medium))
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
+                .buttonStyle(.plain)
+                .foregroundStyle(style == .default ? Color.secondary : Color.accentColor)
                 .disabled(style == .default)
+                .accessibilityLabel("Reset handwriting style")
                 .accessibilityHint("Restores the default handwriting style")
             }
 
@@ -28,31 +35,31 @@ struct HandwritingStyleView: View {
                 "Slant",
                 value: $style.slant,
                 in: -0.6...1.0,
-                label: String(format: "%.2f rad", Double(style.slant))
+                readout: String(format: "%.2f rad", Double(style.slant))
             )
             slider(
                 "Scale",
                 value: $style.scale,
                 in: 0.5...2.5,
-                label: String(format: "%.2f×", Double(style.scale))
+                readout: String(format: "%.2f×", Double(style.scale))
             )
             slider(
                 "Spacing",
                 value: $style.spacing,
                 in: 0.5...2.0,
-                label: String(format: "%.2f×", Double(style.spacing))
+                readout: String(format: "%.2f×", Double(style.spacing))
             )
             slider(
                 "Cursive",
                 value: $style.cursive,
                 in: 0...1,
-                label: String(format: "%.0f%%", Double(style.cursive) * 100)
+                readout: String(format: "%.0f%%", Double(style.cursive) * 100)
             )
             slider(
                 "Stroke width",
                 value: $style.strokeWidth,
                 in: 0.5...12,
-                label: String(format: "%.1f pt", Double(style.strokeWidth))
+                readout: String(format: "%.1f pt", Double(style.strokeWidth))
             )
         }
     }
@@ -61,21 +68,22 @@ struct HandwritingStyleView: View {
         _ title: String,
         value: Binding<CGFloat>,
         in range: ClosedRange<CGFloat>,
-        label: String
+        readout: String
     ) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text(title)
-                Spacer()
-                Text(label)
-                    .monospacedDigit()
+                    .font(.system(.subheadline))
+                Spacer(minLength: 8)
+                Text(readout)
+                    .font(.system(.caption, design: .monospaced))
                     .foregroundStyle(.secondary)
             }
-            .font(.subheadline)
 
             Slider(value: value, in: range)
+                .tint(.accentColor)
                 .accessibilityLabel(title)
-                .accessibilityValue(label)
+                .accessibilityValue(readout)
         }
     }
 }
