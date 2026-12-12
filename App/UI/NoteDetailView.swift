@@ -7,6 +7,7 @@ import UIKit
 /// it.
 struct NoteDetailView: View {
     @Environment(NotebookStore.self) private var notebook
+    @Environment(LockedNoteRegistry.self) private var lockRegistry
     let noteID: UUID
 
     @State private var controller = RichTextEditorController()
@@ -18,20 +19,26 @@ struct NoteDetailView: View {
     @State private var showsScanner = false
     @State private var newFolderName = ""
     @State private var confirmsDeletion = false
+    @State private var confirmsPermanentDeletion = false
     @State private var attachmentRequest: AttachmentInsertionRequest?
     @State private var lockController: NoteLockController
-    @State private var lockRegistry: LockedNoteRegistry
+    /// The lock state read synchronously at init, so the very first render is
+    /// already gated before the shared registry has been refreshed.
+    @State private var isInitiallyLocked: Bool
     @FocusState private var titleFocused: Bool
 
     init(noteID: UUID) {
         self.noteID = noteID
-        // Seed the observable registry before the first body evaluation so a
-        // locked note never flashes its contents.
         let lockController = NoteLockController()
-        let lockRegistry = LockedNoteRegistry()
-        lockRegistry.refresh(noteID, isLocked: lockController.isLocked(noteID))
         _lockController = State(initialValue: lockController)
-        _lockRegistry = State(initialValue: lockRegistry)
+        _isInitiallyLocked = State(initialValue: lockController.isLocked(noteID))
+    }
+
+    /// Content is visible when the shared registry says it was unlocked in
+    /// this session, or when it was never locked in the first place.
+    private var canShowContent: Bool {
+        if lockRegistry.isUnlocked(noteID) { return true }
+        return !isInitiallyLocked && !lockRegistry.isLocked(noteID)
     }
 
     private var note: Note? {
@@ -43,7 +50,7 @@ struct NoteDetailView: View {
             if let note {
                 if note.deletedAt != nil {
                     deletedState
-                } else if !lockRegistry.canShowContent(noteID) {
+                } else if !canShowContent {
                     lockedState
                 } else {
                     editor(for: note)
@@ -150,7 +157,7 @@ struct NoteDetailView: View {
         ToolbarItemGroup(placement: .topBarTrailing) {
             if let note {
                 if note.deletedAt == nil {
-                    if lockRegistry.canShowContent(noteID) {
+                    if canShowContent {
                         Button {
                             activeSheet = .share
                         } label: {
@@ -159,7 +166,7 @@ struct NoteDetailView: View {
                     }
 
                     Menu {
-                        if lockRegistry.canShowContent(noteID) {
+                        if canShowContent {
                             noteMenu(for: note)
                         } else {
                             lockMenuItems
@@ -494,7 +501,6 @@ struct NoteDetailView: View {
             Button("Unlock") { presentLockSheet(.unlock) }
                 .buttonStyle(.borderedProminent)
         }
-        .navigationTitle("Locked Note")
         .navigationBarTitleDisplayMode(.inline)
     }
 
@@ -507,8 +513,20 @@ struct NoteDetailView: View {
             Button("Restore note") { notebook.restoreNote(noteID) }
                 .buttonStyle(.borderedProminent)
             Button("Delete permanently", role: .destructive) {
+                confirmsPermanentDeletion = true
+            }
+        }
+        .confirmationDialog(
+            "Delete this note permanently?",
+            isPresented: $confirmsPermanentDeletion,
+            titleVisibility: .visible
+        ) {
+            Button("Delete Note", role: .destructive) {
                 notebook.permanentlyDeleteNote(noteID)
             }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("This cannot be undone.")
         }
     }
 }

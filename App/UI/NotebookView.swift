@@ -22,7 +22,9 @@ struct NotebookView: View {
     /// notes are locked, and re-reading every lock on each render would be
     /// needlessly expensive.
     @State private var lockController = NoteLockController()
-    @State private var lockedNoteIDs: Set<UUID> = []
+    /// Shared with the editor so locking or unlocking a note updates the list
+    /// immediately instead of leaving a stale preview behind.
+    @State private var lockRegistry = LockedNoteRegistry()
 
     @AppStorage("notesSortOrder") private var sortOrder: SortOrder = .dateEdited
     @AppStorage("notesLayout") private var storedLayout: NotesLayout = .list
@@ -297,11 +299,9 @@ struct NotebookView: View {
     /// Caches which notes have a lock so rows can hide their preview without
     /// touching the Keychain on every render.
     private func refreshLockedNoteIDs() {
-        lockedNoteIDs = Set(
-            notebook.notes
-                .filter { lockController.isLocked($0.id) }
-                .map(\.id)
-        )
+        for note in notebook.notes {
+            lockRegistry.refresh(note.id, isLocked: lockController.isLocked(note.id))
+        }
     }
 
     @ViewBuilder
@@ -310,7 +310,7 @@ struct NotebookView: View {
             note: note,
             snippet: notebook.snippet(for: note),
             folderName: folderSelection == .allNotes ? notebook.folderName(for: note) : nil,
-            isLocked: lockedNoteIDs.contains(note.id)
+            isLocked: !lockRegistry.canShowContent(note.id)
         )
         .tag(note.id)
         .contextMenu {
@@ -351,7 +351,7 @@ struct NotebookView: View {
                                         ? notebook.folderName(for: note)
                                         : nil,
                                     isSelected: selectedNoteID == note.id,
-                                    isLocked: lockedNoteIDs.contains(note.id)
+                                    isLocked: !lockRegistry.canShowContent(note.id)
                                 )
                             }
                             .buttonStyle(.plain)
@@ -424,6 +424,7 @@ struct NotebookView: View {
             } else {
                 NoteDetailView(noteID: selectedNoteID)
                     .id(selectedNoteID)
+                    .environment(lockRegistry)
             }
         } else {
             NotesEmptyState(
@@ -547,13 +548,21 @@ struct NotebookView: View {
     }
 
     private var listedNotes: [Note] {
+        let notes: [Note]
         switch folderSelection {
         case .allNotes:
-            return notebook.search(searchText, in: nil, sortedBy: sortOrder)
+            notes = notebook.search(searchText, in: nil, sortedBy: sortOrder)
         case .folder(let id):
-            return notebook.search(searchText, in: id, sortedBy: sortOrder)
+            notes = notebook.search(searchText, in: id, sortedBy: sortOrder)
         case .trash:
             return notebook.trashedNotes(matching: searchText)
+        }
+        guard !searchText.isEmpty else { return notes }
+        // A locked note may match on its hidden body or tags. Only surface it
+        // in search results when the visible title itself matches.
+        return notes.filter { note in
+            lockRegistry.canShowContent(note.id)
+                || note.title.localizedCaseInsensitiveContains(searchText)
         }
     }
 
@@ -795,7 +804,7 @@ private struct NoteCardView: View {
                 Text(snippet)
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
-                    .lineLimit(5)
+                    .lineLimit(3)
             }
 
             Spacer(minLength: 6)
@@ -831,7 +840,7 @@ private struct NoteCardView: View {
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
         }
-        .frame(maxWidth: .infinity, minHeight: 176, alignment: .topLeading)
+        .frame(maxWidth: .infinity, minHeight: 120, alignment: .topLeading)
         .padding(14)
         .background(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
@@ -865,7 +874,7 @@ private struct DeletedNoteDetailView: View {
                 Text(note.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                      ? "New Note"
                      : note.title)
-                    .font(.largeTitle.bold())
+                    .font(.system(size: 24, weight: .bold))
 
                 if let deletedAt = note.deletedAt {
                     Label(NoteDateText.trashDate(for: deletedAt), systemImage: "trash")

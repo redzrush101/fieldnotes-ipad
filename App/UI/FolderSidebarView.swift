@@ -198,16 +198,25 @@ struct FolderSidebarView: View {
 
     private var visibleFolderRows: [FolderRow] {
         var rows: [FolderRow] = []
-        appendRows(parentID: nil, depth: 0, to: &rows)
+        var visited: Set<UUID> = []
+        appendRows(parentID: nil, depth: 0, to: &rows, visited: &visited)
         return rows
     }
 
-    private func appendRows(parentID: UUID?, depth: Int, to rows: inout [FolderRow]) {
+    private func appendRows(
+        parentID: UUID?,
+        depth: Int,
+        to rows: inout [FolderRow],
+        visited: inout Set<UUID>
+    ) {
         for folder in notebook.childFolders(of: parentID) {
+            // A cyclic parent chain in a damaged saved file must not recurse
+            // forever.
+            guard visited.insert(folder.id).inserted else { continue }
             let hasChildren = !notebook.childFolders(of: folder.id).isEmpty
             rows.append(FolderRow(folder: folder, depth: depth, hasChildren: hasChildren))
             if expandedFolderIDs.contains(folder.id) {
-                appendRows(parentID: folder.id, depth: depth + 1, to: &rows)
+                appendRows(parentID: folder.id, depth: depth + 1, to: &rows, visited: &visited)
             }
         }
     }

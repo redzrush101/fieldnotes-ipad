@@ -57,27 +57,8 @@ struct NoteRowView: View {
                     .foregroundStyle(Color.accentColor)
                     .lineLimit(1)
             }
-
-            if !isLocked && !note.tags.isEmpty {
-                HStack(spacing: 5) {
-                    ForEach(Array(note.tags.prefix(3).enumerated()), id: \.offset) { _, tag in
-                        Text("#\(tag)")
-                            .font(.caption2.weight(.medium))
-                            .lineLimit(1)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .foregroundStyle(Color.accentColor)
-                            .background(Capsule().fill(Color.accentColor.opacity(0.12)))
-                    }
-                    if note.tags.count > 3 {
-                        Text("+\(note.tags.count - 3)")
-                            .font(.caption2.weight(.medium))
-                            .foregroundStyle(.secondary)
-                    }
-                }
-            }
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, 2)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
     }
@@ -130,7 +111,12 @@ enum NoteDateText {
         if calendar.dateInterval(of: .weekOfYear, for: now)?.contains(date) == true {
             return date.formatted(.dateTime.weekday(.wide))
         }
-        return date.formatted(date: .numeric, time: .omitted)
+        return date.formatted(
+            Date.FormatStyle()
+                .month(.defaultDigits)
+                .day(.defaultDigits)
+                .year(.twoDigits)
+        )
     }
 
     static func trashDate(

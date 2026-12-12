@@ -12,6 +12,7 @@ struct InkCanvas: View {
     let onDrawingChanged: (UUID, Data?) -> Void
 
     @State private var toolPickerRequest: UUID?
+    @State private var toolPickerHideRequest: UUID?
     @State private var recognizesInk = false
     @State private var recognitionData: Data?
     @State private var smartScriptRequest: SmartScriptRequest?
@@ -35,6 +36,7 @@ struct InkCanvas: View {
             noteID: noteID,
             drawingData: drawingData,
             toolPickerRequest: toolPickerRequest,
+            toolPickerHideRequest: toolPickerHideRequest,
             controller: canvasController,
             onDrawingChanged: onDrawingChanged
         )
@@ -209,6 +211,8 @@ struct InkCanvas: View {
                 showsInkTools.toggle()
                 if showsInkTools {
                     toolPickerRequest = UUID()
+                } else {
+                    toolPickerHideRequest = UUID()
                 }
             } label: {
                 Image(systemName: showsInkTools ? "pencil.tip.crop.circle.fill" : "pencil.tip.crop.circle")
@@ -490,6 +494,7 @@ private struct PencilCanvasRepresentable: UIViewRepresentable {
     let noteID: UUID
     let drawingData: Data?
     let toolPickerRequest: UUID?
+    let toolPickerHideRequest: UUID?
     let controller: InkCanvasController
     let onDrawingChanged: (UUID, Data?) -> Void
 
@@ -538,6 +543,10 @@ private struct PencilCanvasRepresentable: UIViewRepresentable {
             coordinator.lastToolPickerRequest = toolPickerRequest
             coordinator.showPicker(for: canvas)
         }
+        if let toolPickerHideRequest, toolPickerHideRequest != coordinator.lastToolPickerHideRequest {
+            coordinator.lastToolPickerHideRequest = toolPickerHideRequest
+            coordinator.hidePicker(for: canvas)
+        }
     }
 
     static func dismantleUIView(_ canvas: DrawingCanvasView, coordinator: Coordinator) {
@@ -554,6 +563,7 @@ private struct PencilCanvasRepresentable: UIViewRepresentable {
         var lastLoadedData: Data?
         var lastEmittedData: Data?
         var lastToolPickerRequest: UUID?
+        var lastToolPickerHideRequest: UUID?
         var picker: PKToolPicker?
         private var isLoadingDrawing = false
 
@@ -571,6 +581,11 @@ private struct PencilCanvasRepresentable: UIViewRepresentable {
             if !canvas.isFirstResponder { canvas.becomeFirstResponder() }
             picker.setVisible(true, forFirstResponder: canvas)
             controller.refreshUndoState()
+        }
+
+        func hidePicker(for canvas: PKCanvasView) {
+            picker?.setVisible(false, forFirstResponder: canvas)
+            if canvas.isFirstResponder { canvas.resignFirstResponder() }
         }
 
         func load(_ data: Data?, into canvas: DrawingCanvasView) {
