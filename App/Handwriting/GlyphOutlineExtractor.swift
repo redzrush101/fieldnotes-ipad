@@ -117,7 +117,7 @@ private extension GlyphOutlineExtractor {
     static func contours(for glyph: CGGlyph, font: CTFont) -> [[HandwritingPoint]] {
         guard let path = CTFontCreatePathForGlyph(font, glyph, nil) else { return [] }
         let collector = PathCollector()
-        CGPathApply(path, Unmanaged.passUnretained(collector).toOpaque(), applyPathElement)
+        path.apply(info: Unmanaged.passUnretained(collector).toOpaque(), function: applyPathElement)
         collector.finish()
         return collector.contours
     }

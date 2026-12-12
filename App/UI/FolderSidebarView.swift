@@ -9,13 +9,13 @@ struct FolderSidebarView: View {
     var onDeleteFolder: (NoteFolder) -> Void
 
     var body: some View {
-        List(selection: $selection) {
+        List {
             sidebarRow(
                 title: "All Notes",
                 systemImage: "note.text",
                 count: notebook.noteCount(in: nil)
             )
-            .tag(FolderSelection.allNotes)
+            .modifier(SidebarSelection(selection: $selection, value: .allNotes))
 
             Section {
                 ForEach(notebook.folders) { folder in
@@ -24,7 +24,7 @@ struct FolderSidebarView: View {
                         systemImage: "folder",
                         count: notebook.noteCount(in: folder.id)
                     )
-                    .tag(FolderSelection.folder(folder.id))
+                    .modifier(SidebarSelection(selection: $selection, value: .folder(folder.id)))
                     .contextMenu {
                         Button {
                             onRenameFolder(folder)
@@ -61,7 +61,7 @@ struct FolderSidebarView: View {
                     systemImage: "trash",
                     count: notebook.trashedNotes.count
                 )
-                .tag(FolderSelection.trash)
+                .modifier(SidebarSelection(selection: $selection, value: .trash))
             }
         }
         .listStyle(.sidebar)
@@ -82,5 +82,23 @@ struct FolderSidebarView: View {
             Image(systemName: systemImage)
         }
         .accessibilityLabel("\(title), \(count) note\(count == 1 ? "" : "s")")
+    }
+}
+
+/// The content-based `List(selection:)` initializer with a non-optional
+/// selection is unavailable on iOS, so the sidebar rows handle selection
+/// themselves and draw the selected-row highlight.
+private struct SidebarSelection: ViewModifier {
+    @Binding var selection: FolderSelection
+    let value: FolderSelection
+
+    func body(content: Content) -> some View {
+        content
+            .contentShape(Rectangle())
+            .onTapGesture { selection = value }
+            .listRowBackground(
+                selection == value ? Color.accentColor.opacity(0.14) : Color.clear
+            )
+            .accessibilityAddTraits(selection == value ? .isSelected : [])
     }
 }
