@@ -11,9 +11,38 @@ permissions:
 jobs:
   test-and-package:
     runs-on: macos-26
+    timeout-minutes: 20
     steps:
       - name: Check out source
         uses: actions/checkout@v4
+
+      - name: Build unsigned device app
+        run: >-
+          xcodebuild -quiet build
+          -project Fieldnotes.xcodeproj
+          -scheme Fieldnotes
+          -configuration Release
+          -sdk iphoneos
+          -destination 'generic/platform=iOS'
+          -derivedDataPath "$RUNNER_TEMP/FieldnotesDeviceDerivedData"
+          ARCHS=arm64 ONLY_ACTIVE_ARCH=NO CODE_SIGNING_ALLOWED=NO
+
+      - name: Package unsigned IPA
+        shell: bash
+        run: |
+          app="$RUNNER_TEMP/FieldnotesDeviceDerivedData/Build/Products/Release-iphoneos/Fieldnotes.app"
+          test -d "$app"
+          mkdir -p "$RUNNER_TEMP/unsigned/Payload"
+          cp -R "$app" "$RUNNER_TEMP/unsigned/Payload/Fieldnotes.app"
+          (cd "$RUNNER_TEMP/unsigned" && /usr/bin/zip -qr "$GITHUB_WORKSPACE/Fieldnotes-unsigned.ipa" Payload)
+
+      - name: Upload unsigned IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: Fieldnotes-unsigned-ipa
+          path: Fieldnotes-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 14
 
       - name: Select a compatible simulator
         id: simulator
@@ -48,35 +77,8 @@ jobs:
           -scheme Fieldnotes
           -destination "id=${{ steps.simulator.outputs.id }}"
           -derivedDataPath "$RUNNER_TEMP/FieldnotesDerivedData"
+          -parallel-testing-enabled NO
           CODE_SIGNING_ALLOWED=NO
-
-      - name: Build unsigned device app
-        run: >-
-          xcodebuild -quiet build
-          -project Fieldnotes.xcodeproj
-          -scheme Fieldnotes
-          -configuration Release
-          -sdk iphoneos
-          -destination 'generic/platform=iOS'
-          -derivedDataPath "$RUNNER_TEMP/FieldnotesDeviceDerivedData"
-          ARCHS=arm64 ONLY_ACTIVE_ARCH=NO CODE_SIGNING_ALLOWED=NO
-
-      - name: Package unsigned IPA
-        shell: bash
-        run: |
-          app="$RUNNER_TEMP/FieldnotesDeviceDerivedData/Build/Products/Release-iphoneos/Fieldnotes.app"
-          test -d "$app"
-          mkdir -p "$RUNNER_TEMP/unsigned/Payload"
-          cp -R "$app" "$RUNNER_TEMP/unsigned/Payload/Fieldnotes.app"
-          (cd "$RUNNER_TEMP/unsigned" && /usr/bin/zip -qr "$GITHUB_WORKSPACE/Fieldnotes-unsigned.ipa" Payload)
-
-      - name: Upload unsigned IPA
-        uses: actions/upload-artifact@v4
-        with:
-          name: Fieldnotes-unsigned-ipa
-          path: Fieldnotes-unsigned.ipa
-          if-no-files-found: error
-          retention-days: 14
 
       - name: Check optional signing secrets
         id: signing_check

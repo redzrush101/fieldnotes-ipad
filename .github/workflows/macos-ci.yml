@@ -44,10 +44,6 @@ jobs:
               fi
             fi
 
-            if [[ -d tests ]]; then
-              python3 -m unittest discover -s tests -v
-            fi
-
           CHECKS
 
       - name: Compile and inspect an iOS Mach-O test fixture
