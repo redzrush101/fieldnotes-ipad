@@ -197,7 +197,7 @@ struct NotebookView: View {
             searchField
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 20)
+        .padding(.horizontal, 16)
         .padding(.top, 4)
         .padding(.bottom, 10)
         .background(
@@ -269,6 +269,8 @@ struct NotebookView: View {
                         .onDelete { offsets in
                             deleteNotes(otherListedNotes, at: offsets)
                         }
+                    } header: {
+                        unpinnedHeader
                     }
                 }
             }
@@ -280,6 +282,13 @@ struct NotebookView: View {
 
     private var pinnedHeader: some View {
         Text("Pinned")
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(.secondary)
+            .textCase(nil)
+    }
+
+    private var unpinnedHeader: some View {
+        Text("Notes")
             .font(.subheadline.weight(.semibold))
             .foregroundStyle(.secondary)
             .textCase(nil)
@@ -323,7 +332,7 @@ struct NotebookView: View {
                     LazyVGrid(
                         columns: [
                             GridItem(
-                                .adaptive(minimum: 220, maximum: 340),
+                                .adaptive(minimum: 160, maximum: 340),
                                 spacing: 12,
                                 alignment: .top
                             )
