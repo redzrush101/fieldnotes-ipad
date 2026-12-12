@@ -15,6 +15,7 @@
 		A10000000000000000000007 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000007 /* Assets.xcassets */; };
 		A10000000000000000000008 /* NotebookStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000008 /* NotebookStoreTests.swift */; };
 		A10000000000000000000009 /* XCTest.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = A20000000000000000000009 /* XCTest.framework */; };
+		C8893969A83D794E6B928A7C /* HandwritingCore.swift in Sources */ = {isa = PBXBuildFile; fileRef = F87695C8263A86BFBE09FA46 /* HandwritingCore.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -33,6 +34,7 @@
 		A20000000000000000000009 /* XCTest.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = XCTest.framework; path = Platforms/iPhoneSimulator.platform/Developer/Library/Frameworks/XCTest.framework; sourceTree = DEVELOPER_DIR; };
 		A2000000000000000000000A /* Fieldnotes.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Fieldnotes.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		A2000000000000000000000B /* FieldnotesTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = FieldnotesTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		F87695C8263A86BFBE09FA46 /* HandwritingCore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HandwritingCore.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -42,12 +44,13 @@
 
 /* Begin PBXGroup section */
 		A70000000000000000000001 = {isa = PBXGroup; children = (A70000000000000000000002 /* App */, A70000000000000000000003 /* Tests */, A70000000000000000000004 /* Frameworks */, A70000000000000000000005 /* Products */,); sourceTree = "<group>"; };
-		A70000000000000000000002 /* App */ = {isa = PBXGroup; children = (A70000000000000000000006 /* UI */, A70000000000000000000007 /* Model */, A20000000000000000000001 /* FieldnotesApp.swift */, A20000000000000000000007 /* Assets.xcassets */,); path = App; sourceTree = "<group>"; };
+		A70000000000000000000002 /* App */ = {isa = PBXGroup; children = (A70000000000000000000006 /* UI */, A70000000000000000000007 /* Model */, A20000000000000000000001 /* FieldnotesApp.swift */, A20000000000000000000007 /* Assets.xcassets */,3DECB3492A7FAA7C6A09229F /* Handwriting */, ); path = App; sourceTree = "<group>"; };
 		A70000000000000000000003 /* Tests */ = {isa = PBXGroup; children = (A20000000000000000000008 /* NotebookStoreTests.swift */,); path = Tests; sourceTree = "<group>"; };
 		A70000000000000000000004 /* Frameworks */ = {isa = PBXGroup; children = (A20000000000000000000009 /* XCTest.framework */,); name = Frameworks; sourceTree = "<group>"; };
 		A70000000000000000000005 /* Products */ = {isa = PBXGroup; children = (A2000000000000000000000A /* Fieldnotes.app */, A2000000000000000000000B /* FieldnotesTests.xctest */,); name = Products; sourceTree = "<group>"; };
 		A70000000000000000000006 /* UI */ = {isa = PBXGroup; children = (A20000000000000000000002 /* NotebookView.swift */, A20000000000000000000003 /* NoteDetailView.swift */, A20000000000000000000004 /* InkCanvas.swift */,); path = UI; sourceTree = "<group>"; };
 		A70000000000000000000007 /* Model */ = {isa = PBXGroup; children = (A20000000000000000000005 /* Note.swift */, A20000000000000000000006 /* NotebookStore.swift */,); path = Model; sourceTree = "<group>"; };
+		3DECB3492A7FAA7C6A09229F /* Handwriting */ = {isa = PBXGroup; children = (F87695C8263A86BFBE09FA46 /* HandwritingCore.swift */, ); path = Handwriting; sourceTree = "<group>"; };
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
@@ -65,7 +68,7 @@
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
-		A90000000000000000000001 /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (A10000000000000000000001 /* FieldnotesApp.swift in Sources */, A10000000000000000000002 /* NotebookView.swift in Sources */, A10000000000000000000003 /* NoteDetailView.swift in Sources */, A10000000000000000000004 /* InkCanvas.swift in Sources */, A10000000000000000000005 /* Note.swift in Sources */, A10000000000000000000006 /* NotebookStore.swift in Sources */,); runOnlyForDeploymentPostprocessing = 0; };
+		A90000000000000000000001 /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (A10000000000000000000001 /* FieldnotesApp.swift in Sources */, A10000000000000000000002 /* NotebookView.swift in Sources */, A10000000000000000000003 /* NoteDetailView.swift in Sources */, A10000000000000000000004 /* InkCanvas.swift in Sources */, A10000000000000000000005 /* Note.swift in Sources */, A10000000000000000000006 /* NotebookStore.swift in Sources */,C8893969A83D794E6B928A7C /* HandwritingCore.swift in Sources */, ); runOnlyForDeploymentPostprocessing = 0; };
 		A90000000000000000000002 /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (A10000000000000000000008 /* NotebookStoreTests.swift in Sources */,); runOnlyForDeploymentPostprocessing = 0; };
 /* End PBXSourcesBuildPhase section */
 
