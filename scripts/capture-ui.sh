@@ -91,14 +91,42 @@ command -v xcodebuild >/dev/null 2>&1 || die 'xcodebuild was not found; install 
 
 mkdir -p "$screenshots"
 
+sdk_major="$(
+  xcodebuild -showsdks 2>/dev/null \
+    | sed -n 's/.*iphonesimulator\([0-9][0-9.]*\).*/\1/p' \
+    | sort -V \
+    | tail -1 \
+    | cut -d. -f1
+)"
+
 udid="$(
-  xcodebuild -project "$project" -scheme "$scheme" -showdestinations 2>/dev/null \
-    | grep 'platform:iOS Simulator' \
-    | grep -i 'name:iPad' \
-    | head -1 \
-    | sed -E 's/.*id:([0-9A-Fa-f-]+).*/\1/'
-)" || udid=""
-[[ -n "$udid" ]] || die 'could not find an available iPad simulator.'
+  xcrun simctl list devices available --json | SDK_MAJOR="$sdk_major" python3 -c '
+import json
+import os
+import sys
+
+try:
+    devices = json.load(sys.stdin).get("devices", {})
+except Exception as error:
+    raise SystemExit(f"could not parse simctl device list: {error}")
+
+# An installed runtime may be newer than the simulator SDK that Xcode ships,
+# and xcodebuild cannot target those devices. Match the SDK major version.
+major = os.environ.get("SDK_MAJOR", "")
+runtimes = sorted(
+    (runtime for runtime in devices if not major or f"-iOS-{major}-" in runtime),
+    reverse=True,
+)
+for runtime in runtimes:
+    for device in devices[runtime]:
+        name = device.get("name", "")
+        if device.get("isAvailable", True) and name.startswith("iPad"):
+            print(device["udid"])
+            raise SystemExit(0)
+
+raise SystemExit("no available iPad simulator was found")
+'
+)" || die 'could not find an available iPad simulator.'
 
 printf 'Using iPad simulator: %s\n' "$udid"
 
