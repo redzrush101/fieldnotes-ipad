@@ -7,8 +7,11 @@ import UIKit
 /// it.
 struct NoteDetailView: View {
     @Environment(NotebookStore.self) private var notebook
-    @Environment(LockedNoteRegistry.self) private var lockRegistry
     let noteID: UUID
+    /// Shared with the list so lock changes are visible everywhere. Passing it
+    /// explicitly keeps `init` free of Keychain reads, which would otherwise
+    /// run on every parent body evaluation.
+    let lockRegistry: LockedNoteRegistry
 
     @State private var controller = RichTextEditorController()
     @State private var showsChecklist = false
@@ -27,11 +30,12 @@ struct NoteDetailView: View {
     @State private var isInitiallyLocked: Bool
     @FocusState private var titleFocused: Bool
 
-    init(noteID: UUID) {
+    init(noteID: UUID, lockRegistry: LockedNoteRegistry) {
         self.noteID = noteID
+        self.lockRegistry = lockRegistry
         let lockController = NoteLockController()
         _lockController = State(initialValue: lockController)
-        _isInitiallyLocked = State(initialValue: lockController.isLocked(noteID))
+        _isInitiallyLocked = State(initialValue: lockRegistry.isLocked(noteID))
     }
 
     /// Content is visible when the shared registry says it was unlocked in
@@ -504,6 +508,7 @@ struct NoteDetailView: View {
     /// Saves a finished recording as a note attachment and removes the
     /// temporary file the recorder produced.
     private func saveAudioRecording(_ result: AudioRecordingResult) {
+        defer { try? FileManager.default.removeItem(at: result.url) }
         do {
             let data = try Data(contentsOf: result.url)
             let stamp = Date().formatted(
@@ -515,8 +520,11 @@ struct NoteDetailView: View {
                 typeIdentifier: "public.mpeg-4-audio",
                 to: noteID
             )
-            showsAttachments = true
-            try? FileManager.default.removeItem(at: result.url)
+            if let error = notebook.persistenceError {
+                activeAlert = .audioFailed(error)
+            } else {
+                showsAttachments = true
+            }
         } catch {
             activeAlert = .audioFailed(error.localizedDescription)
         }

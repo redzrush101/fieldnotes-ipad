@@ -16,9 +16,9 @@ Options:
   -h, --help     Show this help
 
 Environment:
-  CAPTURE_RENDER_WAIT  Seconds to wait for the UI to render (default: 3)
+  CAPTURE_RENDER_WAIT  Seconds to wait for the UI to render (default: 8)
 
-This script requires macOS with Xcode and the iOS Simulator.
+This script requires macOS with Xcode, the iOS Simulator and python3.
 EOF
 }
 
@@ -87,6 +87,7 @@ fi
 
 command -v xcrun >/dev/null 2>&1 || die 'xcrun was not found; install Xcode and its command line tools.'
 command -v xcodebuild >/dev/null 2>&1 || die 'xcodebuild was not found; install Xcode.'
+command -v python3 >/dev/null 2>&1 || die 'python3 is required to read the simctl device list.'
 [[ -d "$project" ]] || die "project not found at $project"
 
 mkdir -p "$screenshots"
@@ -94,10 +95,9 @@ mkdir -p "$screenshots"
 sdk_major="$(
   xcodebuild -showsdks 2>/dev/null \
     | sed -n 's/.*iphonesimulator\([0-9][0-9.]*\).*/\1/p' \
-    | sort -V \
     | tail -1 \
     | cut -d. -f1
-)"
+)" || sdk_major=""
 
 udid="$(
   xcrun simctl list devices available --json | SDK_MAJOR="$sdk_major" python3 -c '
@@ -111,12 +111,14 @@ except Exception as error:
     raise SystemExit(f"could not parse simctl device list: {error}")
 
 # An installed runtime may be newer than the simulator SDK that Xcode ships,
-# and xcodebuild cannot target those devices. Match the SDK major version.
+# and xcodebuild cannot target those devices. Prefer the SDK major version,
+# then fall back to any available runtime.
 major = os.environ.get("SDK_MAJOR", "")
-runtimes = sorted(
-    (runtime for runtime in devices if not major or f"iOS-{major}-" in runtime),
-    reverse=True,
-)
+runtimes = sorted(devices, reverse=True)
+if major:
+    matching = [runtime for runtime in runtimes if f"iOS-{major}-" in runtime]
+    if matching:
+        runtimes = matching
 for runtime in runtimes:
     for device in devices[runtime]:
         name = device.get("name", "")
@@ -162,12 +164,18 @@ for state in "${requested_states[@]}"; do
   # A cold debug launch on a shared runner can take several seconds. Wait
   # until the process is registered before the render wait starts, otherwise
   # the screenshot can capture the blank launch screen.
+  launched=0
   for _ in $(seq 1 60); do
-    if xcrun simctl spawn "$udid" launchctl list 2>/dev/null | grep -q "$bundle_id"; then
+    services="$(xcrun simctl spawn "$udid" launchctl list 2>/dev/null || true)"
+    if grep -Fq "$bundle_id" <<<"$services"; then
+      launched=1
       break
     fi
     sleep 0.5
   done
+  if ((launched == 0)); then
+    printf 'capture-ui: warning: %s did not register within 30s\n' "$bundle_id" >&2
+  fi
   sleep "$render_wait"
   xcrun simctl io "$udid" screenshot "$destination" >/dev/null
   xcrun simctl terminate "$udid" "$bundle_id" >/dev/null 2>&1 || true

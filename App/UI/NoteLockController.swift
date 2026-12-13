@@ -350,7 +350,10 @@ final class LockedNoteRegistry {
 
     func removeLock(_ noteID: UUID) {
         lockedNoteIDs.remove(noteID)
-        unlockedNoteIDs.remove(noteID)
+        // No lock means the content is visible; marking it unlocked keeps an
+        // editor that opened while the note was locked from flipping back to
+        // the placeholder.
+        unlockedNoteIDs.insert(noteID)
     }
 
     func reset() {

@@ -75,11 +75,6 @@ struct NotebookView: View {
             if selectedNoteID == nil {
                 selectedNoteID = listedNotes.first?.id
             }
-            // A narrow iPad (portrait, iPad mini) cannot show three usable
-            // columns at once, so collapse to list + detail like Notes.
-            if UIScreen.main.bounds.width < 900 {
-                columnVisibility = .doubleColumn
-            }
         }
         .onChange(of: folderSelection) { _, _ in
             searchText = ""
@@ -420,11 +415,13 @@ struct NotebookView: View {
     private var detailColumn: some View {
         if let selectedNoteID, let note = notebook.note(id: selectedNoteID) {
             if folderSelection == .trash, note.deletedAt != nil {
-                DeletedNoteDetailView(note: note)
+                DeletedNoteDetailView(
+                    note: note,
+                    isLocked: !lockRegistry.canShowContent(note.id)
+                )
             } else {
-                NoteDetailView(noteID: selectedNoteID)
+                NoteDetailView(noteID: selectedNoteID, lockRegistry: lockRegistry)
                     .id(selectedNoteID)
-                    .environment(lockRegistry)
             }
         } else {
             NotesEmptyState(
@@ -555,14 +552,15 @@ struct NotebookView: View {
         case .folder(let id):
             notes = notebook.search(searchText, in: id, sortedBy: sortOrder)
         case .trash:
-            return notebook.trashedNotes(matching: searchText)
+            notes = notebook.trashedNotes(matching: searchText)
         }
-        guard !searchText.isEmpty else { return notes }
+        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return notes }
         // A locked note may match on its hidden body or tags. Only surface it
         // in search results when the visible title itself matches.
         return notes.filter { note in
             lockRegistry.canShowContent(note.id)
-                || note.title.localizedCaseInsensitiveContains(searchText)
+                || note.title.localizedCaseInsensitiveContains(query)
         }
     }
 
@@ -865,6 +863,7 @@ private struct NoteCardView: View {
 /// that have been restored, so this deliberately does not reuse the editor.
 private struct DeletedNoteDetailView: View {
     let note: Note
+    var isLocked: Bool = false
     @Environment(NotebookStore.self) private var notebook
     @State private var confirmingPermanentDelete = false
 
@@ -882,39 +881,46 @@ private struct DeletedNoteDetailView: View {
                         .foregroundStyle(.secondary)
                 }
 
-                if !note.body.isEmpty {
-                    Text(note.body)
+                if isLocked {
+                    Label("Locked Note", systemImage: "lock.fill")
                         .font(.body)
-                        .lineSpacing(5)
-                }
+                        .foregroundStyle(.secondary)
+                        .padding(.vertical, 8)
+                } else {
+                    if !note.body.isEmpty {
+                        Text(note.body)
+                            .font(.body)
+                            .lineSpacing(5)
+                    }
 
-                if !note.checklist.isEmpty {
-                    VStack(alignment: .leading, spacing: 8) {
-                        ForEach(note.checklist) { item in
-                            Label {
-                                Text(item.text.isEmpty ? "Checklist item" : item.text)
-                                    .strikethrough(item.isChecked)
-                            } icon: {
-                                Image(systemName: item.isChecked ? "checkmark.circle.fill" : "circle")
+                    if !note.checklist.isEmpty {
+                        VStack(alignment: .leading, spacing: 8) {
+                            ForEach(note.checklist) { item in
+                                Label {
+                                    Text(item.text.isEmpty ? "Checklist item" : item.text)
+                                        .strikethrough(item.isChecked)
+                                } icon: {
+                                    Image(systemName: item.isChecked ? "checkmark.circle.fill" : "circle")
+                                }
+                                .foregroundStyle(item.isChecked ? Color.secondary : Color.primary)
                             }
-                            .foregroundStyle(item.isChecked ? Color.secondary : Color.primary)
                         }
                     }
-                }
 
-                if !note.attachments.isEmpty {
-                    Label(
-                        "\(note.attachments.count) attachment\(note.attachments.count == 1 ? "" : "s")",
-                        systemImage: "paperclip"
-                    )
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                }
-
-                if note.drawingData != nil {
-                    Label("Sketch", systemImage: "scribble")
+                    if !note.attachments.isEmpty {
+                        Label(
+                            "\(note.attachments.count) attachment\(note.attachments.count == 1 ? "" : "s")",
+                            systemImage: "paperclip"
+                        )
                         .font(.footnote)
                         .foregroundStyle(.secondary)
+                    }
+
+                    if note.drawingData != nil {
+                        Label("Sketch", systemImage: "scribble")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
                 }
             }
             .frame(maxWidth: 760, alignment: .leading)
