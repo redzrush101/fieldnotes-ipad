@@ -77,6 +77,8 @@ struct NoteDetailView: View {
                 )
             case .markup(let attachment):
                 MarkupView(noteID: noteID, attachment: attachment)
+            case .audio:
+                AudioRecorderView(onFinish: saveAudioRecording)
             }
         }
         .fullScreenCover(isPresented: $showsScanner) {
@@ -114,12 +116,16 @@ struct NoteDetailView: View {
                 Button("Cancel", role: .cancel) { newFolderName = "" }
             case .scanFailed:
                 Button("OK", role: .cancel) {}
+            case .audioFailed:
+                Button("OK", role: .cancel) {}
             }
         } message: { alert in
             switch alert {
             case .newFolder:
                 Text("The folder is created and this note is moved into it.")
             case .scanFailed(let message):
+                Text(message)
+            case .audioFailed(let message):
                 Text(message)
             }
         }
@@ -143,6 +149,8 @@ struct NoteDetailView: View {
             return "New folder"
         case .scanFailed:
             return "Scan failed"
+        case .audioFailed:
+            return "Recording failed"
         case nil:
             return ""
         }
@@ -384,6 +392,7 @@ struct NoteDetailView: View {
             },
             onShowTags: { showsTags.toggle() },
             onScanDocument: scanDocumentAction,
+            onRecordAudio: { activeSheet = .audio },
             markupAttachments: markupAttachments,
             onOpenMarkup: { attachment in
                 activeSheet = .markup(attachment)
@@ -492,6 +501,27 @@ struct NoteDetailView: View {
         showsAttachments = true
     }
 
+    /// Saves a finished recording as a note attachment and removes the
+    /// temporary file the recorder produced.
+    private func saveAudioRecording(_ result: AudioRecordingResult) {
+        do {
+            let data = try Data(contentsOf: result.url)
+            let stamp = Date().formatted(
+                .dateTime.year().month().day().hour().minute().second()
+            )
+            notebook.addAttachment(
+                data: data,
+                filename: "Recording \(stamp).m4a",
+                typeIdentifier: "public.mpeg-4-audio",
+                to: noteID
+            )
+            showsAttachments = true
+            try? FileManager.default.removeItem(at: result.url)
+        } catch {
+            activeAlert = .audioFailed(error.localizedDescription)
+        }
+    }
+
     private var lockedState: some View {
         ContentUnavailableView {
             Label("Locked Note", systemImage: "lock.fill")
@@ -563,6 +593,7 @@ private enum EditorSheet: Identifiable {
     case share
     case lock(LockNoteView.Mode)
     case markup(NoteAttachment)
+    case audio
 
     var id: String {
         switch self {
@@ -572,6 +603,8 @@ private enum EditorSheet: Identifiable {
             return "lock-\(mode)"
         case .markup(let attachment):
             return "markup-\(attachment.id.uuidString)"
+        case .audio:
+            return "audio"
         }
     }
 }
@@ -579,6 +612,7 @@ private enum EditorSheet: Identifiable {
 private enum EditorAlert: Identifiable {
     case newFolder
     case scanFailed(String)
+    case audioFailed(String)
 
     var id: String {
         switch self {
@@ -586,6 +620,8 @@ private enum EditorAlert: Identifiable {
             return "new-folder"
         case .scanFailed(let message):
             return "scan-failed-\(message)"
+        case .audioFailed(let message):
+            return "audio-failed-\(message)"
         }
     }
 }

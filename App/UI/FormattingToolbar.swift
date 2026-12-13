@@ -310,6 +310,7 @@ struct FormattingToolbar: View {
     let onInsertAttachment: (AttachmentInsertionRequest) -> Void
     let onShowTags: () -> Void
     var onScanDocument: (() -> Void)? = nil
+    var onRecordAudio: (() -> Void)? = nil
     var markupAttachments: [NoteAttachment] = []
     var onOpenMarkup: ((NoteAttachment) -> Void)? = nil
 
@@ -396,6 +397,11 @@ struct FormattingToolbar: View {
             }
             Button("File", systemImage: "doc") {
                 onInsertAttachment(.file)
+            }
+            if let onRecordAudio {
+                Button("Audio Recording", systemImage: "waveform") {
+                    onRecordAudio()
+                }
             }
         } label: {
             Image(systemName: "paperclip")
