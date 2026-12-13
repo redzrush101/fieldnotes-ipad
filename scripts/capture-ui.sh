@@ -18,7 +18,7 @@ Options:
 Environment:
   CAPTURE_RENDER_WAIT  Seconds to wait for the UI to render (default: 3)
 
-This script requires macOS with Xcode, the iOS Simulator and python3.
+This script requires macOS with Xcode and the iOS Simulator.
 EOF
 }
 
@@ -87,31 +87,18 @@ fi
 
 command -v xcrun >/dev/null 2>&1 || die 'xcrun was not found; install Xcode and its command line tools.'
 command -v xcodebuild >/dev/null 2>&1 || die 'xcodebuild was not found; install Xcode.'
-command -v python3 >/dev/null 2>&1 || die 'python3 is required to read the simctl device list.'
 [[ -d "$project" ]] || die "project not found at $project"
 
 mkdir -p "$screenshots"
 
 udid="$(
-  xcrun simctl list devices available --json | python3 -c '
-import json
-import sys
-
-try:
-    devices = json.load(sys.stdin).get("devices", {})
-except Exception as error:
-    raise SystemExit(f"could not parse simctl device list: {error}")
-
-for runtime in sorted(devices, reverse=True):
-    for device in devices[runtime]:
-        name = device.get("name", "")
-        if device.get("isAvailable", True) and name.startswith("iPad"):
-            print(device["udid"])
-            raise SystemExit(0)
-
-raise SystemExit("no available iPad simulator was found")
-'
-)" || die 'could not find an available iPad simulator.'
+  xcodebuild -project "$project" -scheme "$scheme" -showdestinations 2>/dev/null \
+    | grep 'platform:iOS Simulator' \
+    | grep -i 'name:iPad' \
+    | head -1 \
+    | sed -E 's/.*id:([0-9A-Fa-f-]+).*/\1/'
+)" || udid=""
+[[ -n "$udid" ]] || die 'could not find an available iPad simulator.'
 
 printf 'Using iPad simulator: %s\n' "$udid"
 
