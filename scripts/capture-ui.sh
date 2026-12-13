@@ -33,7 +33,7 @@ scheme="Fieldnotes"
 bundle_id="com.redzrush101.fieldnotes"
 derived_data="$root/build/DerivedData"
 screenshots="$root/build/ui-screenshots"
-render_wait="${CAPTURE_RENDER_WAIT:-3}"
+render_wait="${CAPTURE_RENDER_WAIT:-8}"
 
 all_states=(shell list editor gallery trash locked)
 requested_states=()
@@ -144,6 +144,15 @@ for state in "${requested_states[@]}"; do
 
   xcrun simctl terminate "$udid" "$bundle_id" >/dev/null 2>&1 || true
   xcrun simctl launch "$udid" "$bundle_id" -demoState "$state" >/dev/null
+  # A cold debug launch on a shared runner can take several seconds. Wait
+  # until the process is registered before the render wait starts, otherwise
+  # the screenshot can capture the blank launch screen.
+  for _ in $(seq 1 60); do
+    if xcrun simctl spawn "$udid" launchctl list 2>/dev/null | grep -q "$bundle_id"; then
+      break
+    fi
+    sleep 0.5
+  done
   sleep "$render_wait"
   xcrun simctl io "$udid" screenshot "$destination" >/dev/null
   xcrun simctl terminate "$udid" "$bundle_id" >/dev/null 2>&1 || true
