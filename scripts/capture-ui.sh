@@ -114,7 +114,7 @@ except Exception as error:
 # and xcodebuild cannot target those devices. Match the SDK major version.
 major = os.environ.get("SDK_MAJOR", "")
 runtimes = sorted(
-    (runtime for runtime in devices if not major or f"-iOS-{major}-" in runtime),
+    (runtime for runtime in devices if not major or f"iOS-{major}-" in runtime),
     reverse=True,
 )
 for runtime in runtimes:
