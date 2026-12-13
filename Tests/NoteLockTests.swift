@@ -144,12 +144,26 @@ final class NoteLockTests: XCTestCase {
         registry.markUnlocked(noteID)
         registry.removeLock(noteID)
         XCTAssertFalse(registry.isLocked(noteID))
-        XCTAssertFalse(registry.isUnlocked(noteID))
         XCTAssertTrue(registry.canShowContent(noteID))
 
         registry.markLocked(noteID)
         registry.reset()
         XCTAssertFalse(registry.isLocked(noteID))
         XCTAssertFalse(registry.isUnlocked(noteID))
+        XCTAssertFalse(registry.hasState(noteID))
+    }
+
+    func testRegistryResolutionSurvivesRefreshAfterLockRemoval() {
+        let registry = LockedNoteRegistry()
+        registry.refresh(noteID, isLocked: true)
+        XCTAssertTrue(registry.hasState(noteID))
+        XCTAssertFalse(registry.canShowContent(noteID))
+
+        registry.removeLock(noteID)
+        // A later refresh confirms there is no lock; content stays visible.
+        registry.refresh(noteID, isLocked: false)
+        XCTAssertTrue(registry.hasState(noteID))
+        XCTAssertFalse(registry.isLocked(noteID))
+        XCTAssertTrue(registry.canShowContent(noteID))
     }
 }

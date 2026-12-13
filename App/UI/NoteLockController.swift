@@ -308,6 +308,9 @@ final class NoteLockController {
 final class LockedNoteRegistry {
     private(set) var lockedNoteIDs: Set<UUID> = []
     private(set) var unlockedNoteIDs: Set<UUID> = []
+    /// Notes whose lock state has been read from persisted storage at least
+    /// once. Until a note is in this set, its lock state is unknown.
+    private(set) var refreshedNoteIDs: Set<UUID> = []
 
     func isLocked(_ noteID: UUID) -> Bool {
         lockedNoteIDs.contains(noteID)
@@ -315,6 +318,10 @@ final class LockedNoteRegistry {
 
     func isUnlocked(_ noteID: UUID) -> Bool {
         unlockedNoteIDs.contains(noteID)
+    }
+
+    func hasState(_ noteID: UUID) -> Bool {
+        refreshedNoteIDs.contains(noteID)
     }
 
     /// Content is visible when the note has no lock or was unlocked in this
@@ -325,6 +332,7 @@ final class LockedNoteRegistry {
 
     /// Reconciles the registry with persisted state, typically on appear.
     func refresh(_ noteID: UUID, isLocked: Bool) {
+        refreshedNoteIDs.insert(noteID)
         if isLocked {
             lockedNoteIDs.insert(noteID)
         } else {
@@ -359,5 +367,6 @@ final class LockedNoteRegistry {
     func reset() {
         lockedNoteIDs.removeAll()
         unlockedNoteIDs.removeAll()
+        refreshedNoteIDs.removeAll()
     }
 }

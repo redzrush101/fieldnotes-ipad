@@ -35,14 +35,22 @@ struct NoteDetailView: View {
         self.lockRegistry = lockRegistry
         let lockController = NoteLockController()
         _lockController = State(initialValue: lockController)
-        _isInitiallyLocked = State(initialValue: lockRegistry.isLocked(noteID))
+        // The registry is in-memory and already resolved for notes the list
+        // has seen. Unknown notes fail closed until syncLockState runs.
+        _isInitiallyLocked = State(
+            initialValue: lockRegistry.hasState(noteID)
+                ? lockRegistry.isLocked(noteID)
+                : true
+        )
     }
 
     /// Content is visible when the shared registry says it was unlocked in
-    /// this session, or when it was never locked in the first place.
+    /// this session, when the registry has resolved the note and found no
+    /// lock, or, before resolution, when the note was not locked at init.
     private var canShowContent: Bool {
         if lockRegistry.isUnlocked(noteID) { return true }
-        return !isInitiallyLocked && !lockRegistry.isLocked(noteID)
+        if lockRegistry.hasState(noteID) { return !lockRegistry.isLocked(noteID) }
+        return !isInitiallyLocked
     }
 
     private var note: Note? {
